@@ -53,8 +53,12 @@ jobs:
           git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" r
           cd r
           git config user.name build-log; git config user.email build-log@users.noreply.github.com
-          git checkout --orphan build-log 2>/dev/null || true
-          git fetch -q origin build-log && git checkout -q -B build-log FETCH_HEAD || true
+          if git fetch -q origin build-log; then
+            git checkout -q -B build-log FETCH_HEAD
+          else
+            git checkout -q --orphan build-log
+            git rm -rfq .
+          fi
           printf 'commit: %s\nresult: %s\n' "$GITHUB_SHA" "${{ needs.build.result }}" > build-result.txt
           git add build-result.txt; git commit -qm "build result" || true
           git push -q origin HEAD:build-log
