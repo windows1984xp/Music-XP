@@ -39,13 +39,13 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.samuel.musicbeat"
+        applicationId = "com.musicxp.player"
         // 26 keeps reach wide; real-time blur (RenderEffect) kicks in on API 31+,
         // Haze falls back to a translucent scrim below that.
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.5.5"
+        versionCode = 1
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -68,25 +68,25 @@ android {
     productFlavors {
         create("standard") {
             dimension = "distribution"
-            applicationId = "com.samuel.musicbeat"
-            resValue("string", "app_name", "MusicBeat")
+            applicationId = "com.musicxp.player"
+            resValue("string", "app_name", "Music XP")
         }
         // OnePlus / OPPO whitelisted package flavor 1: unlocks native Dolby Atmos / Dirac / OReality hardware audio enhancements
         create("qqmusic") {
             dimension = "distribution"
             applicationId = "com.tencent.qqmusic"
-            resValue("string", "app_name", "MusicBeat")
+            resValue("string", "app_name", "Music XP")
         }
         // OnePlus / OPPO whitelisted package flavor 2: unlocks native hardware audio enhancements
         create("kugou") {
             dimension = "distribution"
             applicationId = "com.kugou.android"
-            resValue("string", "app_name", "MusicBeat")
+            resValue("string", "app_name", "Music XP")
         }
         create("dev") {
             dimension = "distribution"
-            applicationId = "com.dev.musicbeat"
-            resValue("string", "app_name", "MusicBeat Dev")
+            applicationId = "com.musicxp.player.dev"
+            resValue("string", "app_name", "Music XP Dev")
         }
     }
 

@@ -936,14 +936,14 @@ fun SettingsScreen(
 
         Text(
             text = buildAnnotatedString {
-                append("MusicBeat $version  ")
+                append("Music XP $version  ")
                 val linkStyles = TextLinkStyles(
                     style = SpanStyle(
                         color = MaterialTheme.colorScheme.primary,
                         textDecoration = TextDecoration.Underline,
                     ),
                 )
-                withLink(LinkAnnotation.Url("https://github.com/SamuelAdmand/MusicBeat", linkStyles)) {
+                withLink(LinkAnnotation.Url("https://github.com/windows1984xp/Music-XP", linkStyles)) {
                     append("GitHub")
                 }
                 append("  ")

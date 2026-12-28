@@ -1,0 +1,60 @@
+name: Test release
+
+on:
+  push:
+    branches: [xp-music]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+      - name: Setup local.properties
+        run: |
+          echo "LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}" > local.properties
+          echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
+      - run: chmod +x gradlew
+      - name: Build
+        id: build
+        run: ./gradlew assembleStandardDebug
+      - name: Collect APKs
+        run: |
+          mkdir out
+          for f in app/build/outputs/apk/standard/debug/*.apk; do
+            n=$(basename "$f" | sed -E 's/app-standard-(.*)-debug\.apk/MusicXP-test-\1.apk/')
+            cp "$f" "out/$n"
+          done
+          ls -l out
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete musicxp-test --yes --cleanup-tag || true
+          gh release create musicxp-test out/*.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Music XP test build" --notes "Test build of commit ${GITHUB_SHA::7}. Debug-signed, for testing only."
+  log:
+    if: always()
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write build result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" r
+          cd r
+          git config user.name build-log; git config user.email build-log@users.noreply.github.com
+          git checkout --orphan build-log 2>/dev/null || true
+          git fetch -q origin build-log && git checkout -q -B build-log FETCH_HEAD || true
+          printf 'commit: %s\nresult: %s\n' "$GITHUB_SHA" "${{ needs.build.result }}" > build-result.txt
+          git add build-result.txt; git commit -qm "build result" || true
+          git push -q origin HEAD:build-log
