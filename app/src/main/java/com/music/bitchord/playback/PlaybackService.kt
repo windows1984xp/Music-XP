@@ -1370,6 +1370,7 @@ class PlaybackService : MediaLibraryService() {
         // this the second play through is a continuation of the first and is
         // never counted.
         ListeningRecorder.onStopped()
+        val ended = previousEnded
 
         // If Repeat is OFF (not toggled), play only this song, then stop and close the player.
         // If Repeat All or Repeat One is toggled, continuous playback proceeds.
