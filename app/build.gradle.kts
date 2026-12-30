@@ -71,18 +71,6 @@ android {
             applicationId = "com.musicxp.player"
             resValue("string", "app_name", "Music XP")
         }
-        // OnePlus / OPPO whitelisted package flavor 1: unlocks native Dolby Atmos / Dirac / OReality hardware audio enhancements
-        create("qqmusic") {
-            dimension = "distribution"
-            applicationId = "com.tencent.qqmusic"
-            resValue("string", "app_name", "Music XP")
-        }
-        // OnePlus / OPPO whitelisted package flavor 2: unlocks native hardware audio enhancements
-        create("kugou") {
-            dimension = "distribution"
-            applicationId = "com.kugou.android"
-            resValue("string", "app_name", "Music XP")
-        }
         create("dev") {
             dimension = "distribution"
             applicationId = "com.musicxp.player.dev"
