@@ -8,7 +8,6 @@ import android.net.NetworkCapabilities
 import androidx.media3.common.Player
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.auth.AuthStore
-import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.data.sources.SourceKind
 import com.music.bitchord.feature.artistimage.model.ArtistSort
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -406,24 +405,8 @@ object AppSettings {
      */
     val syncedLyrics = MutableStateFlow(true)
 
-    /** The databases [syncedLyrics] may ask. Empty is the same as off. Populated dynamically from extensions. */
-    val lyricsSources = MutableStateFlow<Set<LyricsSource>>(emptySet())
 
-    /**
-     * The order [lyricsSources] are asked in.
-     * Reordered from Settings, populated dynamically from extensions.
-     */
-    val lyricsSourceOrder = MutableStateFlow<List<LyricsSource>>(emptyList())
 
-    /**
-     * Off, the highest-priority source to answer at all is taken as the
-     * lyrics, word-synced or not. On, a merely line-synced answer is held as
-     * a fallback while the rest of [lyricsSourceOrder] is still checked for a
-     * word-synced one — worth the extra network calls to some, not to others,
-     * which is why it defaults off rather than being how [LyricsRepository]
-     * always behaved.
-     */
-    val prioritizeSyllableSync = MutableStateFlow(false)
 
     /** When enabled, shows lyrics fetching and Genius scraping logs in the lyrics menu/panel. */
     val showLyricsLogs = MutableStateFlow(false)
@@ -431,14 +414,10 @@ object AppSettings {
     /** When enabled, automatically writes online lyrics into local music files when played. */
     val autoEmbedLyrics = MutableStateFlow(true)
 
-    /** Configurable repository URL for remote lyrics extensions (like SpotiFLAC). */
-    val lyricsExtensionRepoUrl = MutableStateFlow(DEFAULT_LYRICS_EXTENSION_REPO_URL)
 
     /** When enabled, automatically syncs lyrics extensions from the remote repository. */
     val lyricsAutoUpdate = MutableStateFlow(true)
 
-    /** Timestamp of the last successful lyrics extensions sync. */
-    val lastLyricsExtensionSyncMs = MutableStateFlow(0L)
 
     /** Disk budget for cached audio. [AudioCache][com.music.bitchord.playback.AudioCache] evicts past it. */
     val audioCacheLimitBytes = MutableStateFlow(DEFAULT_CACHE_LIMIT_BYTES)
@@ -622,13 +601,10 @@ object AppSettings {
         doubleTapToSeek.value = prefs.getBoolean(KEY_DOUBLE_TAP_TO_SEEK, true)
         legacyMeshGradient.value = prefs.getBoolean(KEY_LEGACY_MESH_GRADIENT, false)
         syncedLyrics.value = prefs.getBoolean(KEY_SYNCED_LYRICS, true)
-        prioritizeSyllableSync.value = prefs.getBoolean(KEY_PRIORITIZE_SYLLABLE_SYNC, false)
         showLyricsLogs.value = prefs.getBoolean(KEY_SHOW_LYRICS_LOGS, false)
         autoEmbedLyrics.value = prefs.getBoolean(KEY_AUTO_EMBED_LYRICS, true)
-        lyricsExtensionRepoUrl.value = prefs.getString(KEY_LYRICS_EXTENSION_REPO_URL, DEFAULT_LYRICS_EXTENSION_REPO_URL)
             .orEmpty().ifBlank { DEFAULT_LYRICS_EXTENSION_REPO_URL }
         lyricsAutoUpdate.value = prefs.getBoolean(KEY_LYRICS_AUTO_UPDATE, true)
-        lastLyricsExtensionSyncMs.value = prefs.getLong(KEY_LAST_LYRICS_EXTENSION_SYNC, 0L)
         audioCacheLimitBytes.value = prefs.getLong(KEY_CACHE_LIMIT, DEFAULT_CACHE_LIMIT_BYTES)
             .coerceIn(DEFAULT_CACHE_LIMIT_BYTES, MAX_CACHE_LIMIT_BYTES)
         spotifySpdcToken.value = prefs.getString(KEY_SPOTIFY_SPDC_TOKEN, "").orEmpty()
@@ -902,49 +878,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_SYNCED_LYRICS, value).apply()
     }
 
-    fun setLyricsSources(value: Set<LyricsSource>) {
-        lyricsSources.value = value
-        prefs.edit().putString(KEY_LYRICS_SOURCES, value.joinToString(",") { it.id }).apply()
-    }
 
-    /**
-     * Stored as a joined list of IDs rather than a string set: an ID that
-     * no longer exists — a source dropped or deleted from the repo — falls out
-     * quietly, and the default when nothing has been saved is "all of them".
-     */
-    private fun readLyricsSources(allSources: List<LyricsSource>): Set<LyricsSource> {
-        val stored = prefs.getString(KEY_LYRICS_SOURCES, null)
-            ?: return allSources.toSet()
-        val ids = stored.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        val filtered = allSources.filter { it.id in ids }.toSet()
-        return filtered.ifEmpty { allSources.toSet() }
-    }
 
-    fun setLyricsSourceOrder(value: List<LyricsSource>) {
-        lyricsSourceOrder.value = value
-        prefs.edit().putString(KEY_LYRICS_SOURCE_ORDER, value.joinToString(",") { it.id }).apply()
-    }
 
-    private fun readLyricsSourceOrder(allSources: List<LyricsSource>): List<LyricsSource> {
-        val stored = prefs.getString(KEY_LYRICS_SOURCE_ORDER, null)
-            ?: return allSources
-        val ids = stored.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        val saved = ids.mapNotNull { id -> allSources.firstOrNull { it.id == id } }
-        return saved + allSources.filter { it !in saved }
-    }
 
-    fun refreshLyricsSources(allSources: List<LyricsSource>) {
-        if (allSources.isEmpty()) return
-        val currentEnabled = readLyricsSources(allSources)
-        val currentOrder = readLyricsSourceOrder(allSources)
-        lyricsSources.value = currentEnabled
-        lyricsSourceOrder.value = currentOrder
-    }
 
-    fun setPrioritizeSyllableSync(value: Boolean) {
-        prioritizeSyllableSync.value = value
-        prefs.edit().putBoolean(KEY_PRIORITIZE_SYLLABLE_SYNC, value).apply()
-    }
 
     fun setShowLyricsLogs(value: Boolean) {
         showLyricsLogs.value = value
@@ -956,34 +894,13 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_AUTO_EMBED_LYRICS, value).apply()
     }
 
-    fun setLyricsExtensionRepoUrl(value: String) {
-        val normalized = value.trim()
-        lyricsExtensionRepoUrl.value = normalized
-        prefs.edit().putString(KEY_LYRICS_EXTENSION_REPO_URL, normalized).apply()
-    }
 
     fun setLyricsAutoUpdate(value: Boolean) {
         lyricsAutoUpdate.value = value
         prefs.edit().putBoolean(KEY_LYRICS_AUTO_UPDATE, value).apply()
     }
 
-    fun setLastLyricsExtensionSync(value: Long) {
-        lastLyricsExtensionSyncMs.value = value
-        prefs.edit().putLong(KEY_LAST_LYRICS_EXTENSION_SYNC, value).apply()
-    }
 
-    /**
-     * Puts the source list, its order and [prioritizeSyllableSync] back the
-     * way a fresh install finds them. [syncedLyrics] itself is left alone —
-     * this is "start over on *which* lyrics", not "turn lyrics off".
-     */
-    fun resetLyricsSourceSettings() {
-        val all = com.music.bitchord.feature.lyrics.manager.LyricsExtensionManager.dynamicSources.value
-        setLyricsSources(all.toSet())
-        setLyricsSourceOrder(all)
-        setPrioritizeSyllableSync(false)
-        setShowLyricsLogs(false)
-    }
 
     fun setAnimatedCanvas(value: Boolean) {
         animatedCanvas.value = value
