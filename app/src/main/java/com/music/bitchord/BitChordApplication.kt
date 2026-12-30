@@ -11,8 +11,6 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.request.crossfade
 import com.music.bitchord.auth.AuthStore
-import com.music.bitchord.data.canvas.CanvasCache
-import com.music.bitchord.data.canvas.SpotifyToken
 import com.music.bitchord.playback.AudioCache
 import com.music.bitchord.playback.LastPlayed
 import com.music.bitchord.playback.OriginalVersion
@@ -20,11 +18,8 @@ import com.music.bitchord.data.innertube.Innertube
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.SearchHistory
 import com.music.bitchord.data.sources.SourceRegistry
-import com.music.bitchord.data.stats.ArtistFacts
 import com.music.bitchord.data.stats.ListeningStats
 import com.music.bitchord.download.Downloads
-import com.music.bitchord.feature.artistimage.coil.ArtistImageFetcher
-import com.music.bitchord.feature.artistimage.coil.ArtistImageKeyer
 import com.music.bitchord.feature.localmusic.coil.LocalAudioArtworkFetcher
 import com.music.bitchord.feature.localmusic.data.LocalPlaylistStore
 import com.music.bitchord.feature.localmusic.data.LocalFavoritesStore
@@ -80,22 +75,9 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory {
         // PlaybackService because the Replay page reads it from the UI side and
         // both live in this process — one owner, one directory.
         ListeningStats.init(this)
-        // After AppSettings, whose switch decides whether half of it runs.
-        ArtistFacts.init(this)
         // One cache directory can only be opened once per process, and
         // PlaybackService shares this one — so it's opened here, not there.
         AudioCache.init(this)
-        // Same reasoning, its own directory: canvas clips are looping video,
-        // not audio, and belong in a cache AudioCache's own limit and eviction
-        // policy were never sized for. See CanvasCache's doc for why this one
-        // exists at all — it is the fix for canvas clips re-fetching the same
-        // few seconds of video from the network on every loop.
-        CanvasCache.init(this)
-        // The offscreen WebView that mints a Spotify access token from the
-        // listener's own session cookie needs a Context, and nothing in the
-        // suspend call chain that reaches it (a track's canvas lookup) has
-        // one to hand — see SpotifyToken's doc for why.
-        SpotifyToken.init(this)
         // A sideloaded update is just a new APK over the old one, so app data —
         // including whatever the old build left in these caches — survives it
         // untouched. Wipe both on the first launch of a higher versionCode so a
@@ -122,8 +104,6 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(ArtistImageKeyer())
-                add(ArtistImageFetcher.Factory())
                 add(LocalAudioArtworkFetcher.CoilUriFactory(context))
                 add(LocalAudioArtworkFetcher.AndroidUriFactory(context))
             }

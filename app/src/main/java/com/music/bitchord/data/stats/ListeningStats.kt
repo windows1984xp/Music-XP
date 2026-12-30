@@ -174,7 +174,6 @@ object ListeningStats {
                 // the credit has already been reduced to a person: asking about
                 // "Cheema Y & Gur Sidhu" gets a picture of nobody and a genre of
                 // nothing.
-                ArtistFacts.noticed(name)
                 val artist = bucket.artists.getOrPut(name.lowercase(Locale.ROOT)) {
                     NameEntry(name = name, art = song.thumbnailUrl)
                 }
@@ -285,7 +284,7 @@ object ListeningStats {
     suspend fun summary(period: ReplayPeriod): ReplaySummary = withContext(Dispatchers.IO) {
         flushAndAwait()
         val today = LocalDate.now()
-        val facts = ArtistFacts.revision.value
+        val facts = 0
         // Every input to the merge, so the cache cannot be stale: which months
         // are on disk and what is in them ([version]), what is known about the
         // artists in them, which period was asked for, and — because "this
@@ -517,8 +516,8 @@ object ListeningStats {
                     RankedEntry(
                         title = it.name,
                         subtitle = it.sub,
-                        artworkUrl = ArtistFacts.imageFor(it.name) ?: it.art,
-                        browseId = it.id ?: ArtistFacts.browseIdFor(it.name),
+                        artworkUrl = it.art,
+                        browseId = it.id,
                         ms = it.ms,
                         plays = it.plays,
                     )
@@ -534,20 +533,12 @@ object ListeningStats {
             val genrePlays = LinkedHashMap<String, Int>()
             val genreArt = LinkedHashMap<String, String?>()
             rankedArtists.forEach { artist ->
-                ArtistFacts.genresFor(artist.title).forEach { genre ->
+                emptyList<String>().forEach { genre ->
                     genreMs[genre] = (genreMs[genre] ?: 0L) + artist.ms
                     genrePlays[genre] = (genrePlays[genre] ?: 0) + artist.plays
                     if (genreArt[genre] == null) genreArt[genre] = artist.artworkUrl
                 }
             }
-            // Anything still missing a picture is asked about now, so opening
-            // the page is a second way for these to fill in — the first being
-            // playing the music, which is no help to someone who has just
-            // installed a build that started collecting them.
-            rankedArtists.take(ARTISTS_TO_RESOLVE)
-                .filter { it.artworkUrl == null || it.browseId == null }
-                .forEach { ArtistFacts.noticed(it.title) }
-
             val rankedGenres = genreMs.entries
                 .sortedByDescending { it.value }
                 .map {

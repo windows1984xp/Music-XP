@@ -197,8 +197,6 @@ import com.music.bitchord.ui.haptics.rememberHaptics
 import com.music.bitchord.ui.icons.BitChordIcons
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.NerdStats
-import com.music.bitchord.data.canvas.CanvasArtwork
-import com.music.bitchord.data.canvas.CanvasRepository
 import com.music.bitchord.data.lyrics.LrcParser
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.lyrics.LyricsSource
@@ -685,35 +683,6 @@ fun NowPlayingScreen(
     val hideVolumeBar by AppSettings.hideVolumeBar.collectAsStateWithLifecycle()
     val favoriteIds by LocalFavoritesStore.favoriteIds.collectAsStateWithLifecycle()
 
-    // Animated cover art: the looping video some labels publish alongside a
-    // release, laid over the sleeve. A miss is the normal answer — see
-    // CanvasRepository, which is also where the "is this actually the right
-    // track" check lives.
-    val canvasEnabled by AppSettings.animatedCanvas.collectAsStateWithLifecycle()
-    val canvasOverCellular by AppSettings.canvasOverCellular.collectAsStateWithLifecycle()
-    val meteredConnection by AppSettings.meteredConnection.collectAsStateWithLifecycle()
-    // The switch turns the feature off outright; this is the narrower "not
-    // over cellular" case — see [AppSettings.canvasOverCellular] for why a
-    // clip's own loop makes that worth guarding separately from a still image.
-    val canvasAllowedNow = canvasEnabled && (meteredConnection != true || canvasOverCellular)
-    var canvas by remember(song.videoId) { mutableStateOf<CanvasArtwork?>(null) }
-    // Whether the clip actually has a frame on screen right now, and one of
-    // them — used to blow the sleeve out to the full-bleed hero treatment and
-    // to re-tint the backdrop off the clip's own colours rather than the
-    // still sleeve's.
-    var canvasRendered by remember(song.videoId) { mutableStateOf(false) }
-    var canvasFrame by remember(song.videoId) { mutableStateOf<Bitmap?>(null) }
-    // How much of the still artwork the clip is covering, reported by the clip
-    // itself. Read from a draw scope rather than in composition: it moves every
-    // frame of the fade, and the still art it governs is an AsyncImage whose
-    // request is rebuilt on each pass and so would not be skipped.
-    val canvasCover = remember(song.videoId) { mutableFloatStateOf(0f) }
-    // The one thing about it worth recomposing for: whether the clip is opaque
-    // enough that the still frame under it can go entirely. Derived, so this
-    // flips twice across a fade instead of once per frame of it.
-    val stillCovered by remember(song.videoId) {
-        derivedStateOf { canvasCover.floatValue > 0.999f }
-    }
     // v1.5's backdrop, kept behind a switch — see [AppSettings.legacyMeshGradient].
     val legacyMesh by AppSettings.legacyMeshGradient.collectAsStateWithLifecycle()
     // The backdrop's colours, taken off the artwork's own arrangement rather
@@ -723,7 +692,7 @@ fun NowPlayingScreen(
     // a pixel readback of its own on every track change, and the two answer the
     // same picture in two different ways, so whichever is not on screen is pure
     // cost — the legacy path pays [rememberArtworkColors] instead.
-    val artMesh = if (legacyMesh) null else rememberArtworkMesh(song.thumbnailUrl, canvasFrame, ART_PX)
+    val artMesh = if (legacyMesh) null else rememberArtworkMesh(song.thumbnailUrl, null, ART_PX)
     // Asked of every clip, Spotify's Canvas and every other source alike — see
     // CanvasArtworkPlayer's refreshFrameEveryMs. A clip's own colours move as
     // it plays regardless of who published it, and the backdrop should follow.
@@ -733,27 +702,6 @@ fun NowPlayingScreen(
     // read, not the number of them: the frame comes back at `frameCapturePx`
     // rather than full-bleed, and is averaged on a stride off the main thread.
     val meshRefreshMs = MESH_REFRESH_MS
-    LaunchedEffect(song.videoId, song.albumName, canvasAllowedNow) {
-        if (!canvasAllowedNow) {
-            canvas = null
-            return@LaunchedEffect
-        }
-        // Anything already settled for this track paints immediately: a
-        // reopened player, or a track coming round again in the queue.
-        canvas = CanvasRepository.cached(song) ?: canvas
-
-        // The album name is looked up separately and lands a moment after the
-        // player opens, and it is the field that makes the catalogue searches
-        // match. Give it that moment: if it arrives, this effect restarts and
-        // all that was spent waiting is the wait. If it never does — a track
-        // with no album, or a lookup that failed — the search still goes out,
-        // just a beat later, which is imperceptible for decoration.
-        if (canvas == null && song.albumName == null) delay(ALBUM_SETTLE_MS)
-        // Keep what an earlier pass found if this one comes back empty, rather
-        // than pulling a playing clip out from under itself.
-        canvas = CanvasRepository.canvasFor(song) ?: canvas
-    }
-
     var scrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableFloatStateOf(0f) }
     // The queue lives inside the player, Apple-style, rather than in a sheet.
@@ -1109,8 +1057,8 @@ fun NowPlayingScreen(
     // and a banner that answered only to that would collapse behind the user's
     // back and blow itself out again in front of them on the way in.
     var heroSettled by remember { mutableStateOf(false) }
-    LaunchedEffect(artLoaded, canvasRendered) {
-        if (artLoaded || canvasRendered) heroSettled = true
+    LaunchedEffect(artLoaded) {
+        if (artLoaded) heroSettled = true
     }
     // The clip that gets the banner, if any. Hoisted because the still frame
     // underneath keys its handover on exactly what is mounted here: both are
@@ -1118,13 +1066,12 @@ fun NowPlayingScreen(
     // which takes the clip away — brings the still frame back in the very frame
     // the clip goes, instead of a frame later with the sleeve behind it still
     // transparent and no artwork anywhere.
-    val heroClip = canvas?.takeIf { heroMode && p < 0.5f }
     // Whether the banner is the presentation at all: full-bleed is on, and there
     // is something to blow out. The collapse is deliberately *not* part of this
     // — see [heroVisible].
     val heroT by animateFloatAsState(
         targetValue = if (
-            heroMode && (canvasRendered || artLoaded || heroSettled)
+            heroMode && (artLoaded || heroSettled)
         ) 1f else 0f,
         animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "heroCanvas",
@@ -1214,7 +1161,7 @@ fun NowPlayingScreen(
             // drag a full-screen blur along with them, which is why the palette
             // is passed as one immutable value.
             MeshGradientBackground(
-                palette = rememberArtworkColors(song.thumbnailUrl, canvasFrame),
+                palette = rememberArtworkColors(song.thumbnailUrl, null),
                 trackKey = song.videoId,
             )
         } else {
@@ -1249,7 +1196,7 @@ fun NowPlayingScreen(
             // behind it is still transparent at that point, so pulling the
             // banner straight out leaves a frame or two with no artwork anywhere
             // on screen before the card catches up.
-            if (heroMode && !(stillCovered && heroClip != null) &&
+            if (heroMode &&
                 (p < 0.5f || heroVisible > 0.001f)
             ) {
                 AsyncImage(
@@ -1277,8 +1224,7 @@ fun NowPlayingScreen(
                             // Hands its opacity to the clip as the clip takes
                             // over, and takes it straight back if there is no
                             // clip mounted to hand it to.
-                            alpha = heroVisible *
-                                (1f - if (heroClip != null) canvasCover.floatValue else 0f)
+                            alpha = heroVisible
                             // The mask below erases part of what this layer
                             // drew, which it can only do in a buffer of its own.
                             compositingStrategy = CompositingStrategy.Offscreen
@@ -1302,24 +1248,6 @@ fun NowPlayingScreen(
             // Always composed while there's a clip to play, never gated on
             // [heroVisible]: the clip has to be mounted and decoding *before*
             // it can report the first frame that raises heroT in the first place.
-            if (heroMode) {
-                heroClip?.let { clip ->
-                    CanvasArtworkPlayer(
-                        canvas = clip,
-                        isPlaying = isPlaying,
-                        onRenderedChanged = { canvasRendered = it },
-                        onFrameCaptured = { canvasFrame = it },
-                        refreshFrameEveryMs = meshRefreshMs,
-                        onCoverChanged = { canvasCover.floatValue = it },
-                        bottomFade = HERO_FADE_FRACTION,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .fillMaxWidth()
-                            .height(heroHeight)
-                            .hazeSource(playerHaze),
-                    )
-                }
-            }
 
             // The clock, the signal bars and the drag handle are all white, and
             // the banner puts whatever the artwork happens to have up there
@@ -1781,7 +1709,7 @@ fun NowPlayingScreen(
                             .background(Color.Black.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (!artLoaded && !canvasRendered) {
+                        if (!artLoaded) {
                             Icon(
                                 imageVector = BitChordIcons.MusicNote,
                                 contentDescription = null,
@@ -1834,25 +1762,12 @@ fun NowPlayingScreen(
                             // loading still finishes in the background and
                             // [artLoaded] still flips the moment it does.
                             modifier = Modifier
-                                .fillMaxSize()
-                                .drawWithContent { if (artLoaded || !canvasRendered) drawContent() },
+                                .fillMaxSize(),
                         )
 
                         // Where the clip plays when it can't have the banner:
                         // inside the same clip as the still art, taking the
                         // sleeve's corners, shadow and paused shrink for free.
-                        if (!heroMode) {
-                            canvas?.takeIf { p < 0.5f }?.let { clip ->
-                                CanvasArtworkPlayer(
-                                    canvas = clip,
-                                    isPlaying = isPlaying,
-                                    onRenderedChanged = { canvasRendered = it },
-                                    onFrameCaptured = { canvasFrame = it },
-                                    refreshFrameEveryMs = meshRefreshMs,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
                     }
 
                     // Measured stats, pinned to the sleeve's own bottom-centre
