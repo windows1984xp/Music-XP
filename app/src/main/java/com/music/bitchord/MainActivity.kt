@@ -127,7 +127,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.music.bitchord.data.LocalMediaRepository
-import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.HomeShelf
@@ -141,9 +140,6 @@ import com.music.bitchord.data.model.durationMillis
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.ThemeMode
 import com.music.bitchord.ui.screens.SettingsScreen
-import com.music.bitchord.playback.LinkRequest
-import com.music.bitchord.playback.MusicLink
-import com.music.bitchord.playback.OriginalVersion
 import com.music.bitchord.playback.PlayerDeepLink
 import com.music.bitchord.playback.QueueBuilder
 import com.music.bitchord.playback.QueueShuffle
@@ -151,18 +147,10 @@ import com.music.bitchord.playback.autoplaySectionStart
 import com.music.bitchord.playback.beginRadioQueue
 import com.music.bitchord.playback.commitRadioQueue
 import com.music.bitchord.playback.fromAutoplay
-import com.music.bitchord.playback.hasYouTubeOriginal
-import com.music.bitchord.playback.loadAutoplayTracks
 import com.music.bitchord.playback.playSongs
 import com.music.bitchord.playback.toMediaItem
 import com.music.bitchord.playback.toSong
-import com.music.bitchord.playback.toDirectYouTubeMediaItem
 import com.music.bitchord.playback.toggleAutoplay
-import com.music.bitchord.playback.upgradeQuality
-import com.music.bitchord.download.DownloadSession
-import com.music.bitchord.download.DownloadStore
-import com.music.bitchord.download.DownloadTarget
-import com.music.bitchord.download.Downloads
 import com.music.bitchord.ui.components.BrowseActionsSheet
 import com.music.bitchord.ui.components.BrowseTarget
 import com.music.bitchord.ui.components.DownloadManagerSheet
@@ -184,8 +172,6 @@ import com.music.bitchord.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.layerBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.rememberLayerBackdrop
 import com.music.bitchord.ui.components.isGlassSupported
-import com.music.bitchord.data.sources.SourceConfig
-import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.ui.components.MiniPlayer
 import com.music.bitchord.ui.components.optimizedHazeEffect
 import com.music.bitchord.ui.components.TopFadeBlur
@@ -193,8 +179,6 @@ import com.music.bitchord.ui.components.topBarContentPadding
 import com.music.bitchord.ui.components.AppLanguageDialog
 import com.music.bitchord.ui.icons.BitChordIcons
 import androidx.media3.common.Player
-import com.music.bitchord.data.YtMusicRepository
-import com.music.bitchord.data.innertube.InnertubeParser
 import com.music.bitchord.playback.SingleSongPlaybackManager
 import com.music.bitchord.ui.player.NowPlayingScreen
 import com.music.bitchord.ui.player.dockedPlayerAvailable
@@ -240,8 +224,6 @@ class MainActivity : AppCompatActivity() {
         // Before the composition, so a cold launch from a widget's artwork has
         // the request already standing by the time BitChordApp first reads it.
         PlayerDeepLink.consume(intent)
-        // Likewise for a link tapped or shared from another app — see [MusicLink].
-        MusicLink.consume(intent)
         setContent {
             val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
             val highPerformance by AppSettings.highPerformanceMode.collectAsStateWithLifecycle()
@@ -330,7 +312,6 @@ class MainActivity : AppCompatActivity() {
         // one that just arrived and not the one the task was started with.
         setIntent(intent)
         PlayerDeepLink.consume(intent)
-        MusicLink.consume(intent)
     }
 }
 
@@ -401,7 +382,6 @@ private fun BitChordApp(
     var showReplayShare by remember { mutableStateOf(false) }
     var replaySharePage by remember { mutableStateOf<ReplayStoryPage?>(null) }
     var showAppLanguage by remember { mutableStateOf(false) }
-    var showDownloadManager by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var targetAlbumDrillDown by remember { mutableStateOf<String?>(null) }
     var targetArtistDrillDown by remember { mutableStateOf<String?>(null) }
@@ -425,7 +405,6 @@ private fun BitChordApp(
     // Whether the player's album/artist lookup (below, for the current track)
     // is still in flight — read by the long-press sheet so it can show a
     // loading row instead of the two just being absent while it waits.
-    var linksLoading by remember { mutableStateOf(false) }
     // Which track the playlist picker is adding, or null when it's closed.
     // Separate from [songActions] so the menu can close behind it — the picker
     // is the next step, not a second sheet stacked on the first.
@@ -478,10 +457,6 @@ private fun BitChordApp(
     val likeStatuses by viewModel.likeStatuses.collectAsStateWithLifecycle()
     // Which tracks are being held on YouTube's own upload, so the player's menu
     // offers the way back out of a revert rather than the revert again.
-    val pinnedToOriginal by OriginalVersion.pinned.collectAsStateWithLifecycle()
-    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-    val playlistsLoading by viewModel.playlistsLoading.collectAsStateWithLifecycle()
-    val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
     val lyricsSource by viewModel.lyricsSource.collectAsStateWithLifecycle()
     val lyricsChecked by viewModel.lyricsChecked.collectAsStateWithLifecycle()
@@ -492,43 +467,8 @@ private fun BitChordApp(
     // should surface above it rather than being hidden behind it.
     LaunchedEffect(detail) { if (detail != null) showSettings = false }
 
-    // The Downloads page is a snapshot of the folder, taken when it was opened.
-    // Saving a track or deleting one while it is on screen changes what belongs
-    // on it — and now that the page groups by artist and album, a stale list is
-    // stale counts and a missing row in three places rather than one. So it is
-    // taken again whenever the record of what's on disk changes.
-    val savedDownloads by Downloads.saved.collectAsStateWithLifecycle()
     val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
     val librarySort by AppSettings.librarySort.collectAsStateWithLifecycle()
-    // The releases those files were asked for as — read here rather than in the
-    // page so the Downloads folder recomposes when one is added, the same way it
-    // does when a file is.
-    val savedCollections by Downloads.collections.collectAsStateWithLifecycle()
-    // The playlists among them, for the Library page's On Device shelf. Read off
-    // both records: the collection record is what says a playlist was downloaded
-    // as a playlist, and what is on disk is what says it still has anything left
-    // to open.
-    val downloadedPlaylists = remember(savedCollections, savedDownloads) {
-        Downloads.savedPlaylists()
-    }
-    // What a browse id is recorded under in Downloads.collections, when it names
-    // a release downloaded whole — see BrowseTarget.downloadId. A downloaded
-    // playlist's own page and its card both carry the id under the
-    // `local:playlist:` prefix; a release still reachable by its real id (an
-    // album's own page, a search hit) is looked up directly under that instead.
-    val downloadIdFor: (String?) -> String? = { id ->
-        id?.let { Downloads.recordIdOf(it) ?: it }?.takeIf { it in savedCollections }
-    }
-    LaunchedEffect(savedDownloads, savedCollections, detail?.browseId) {
-        val open = detail?.browseId ?: return@LaunchedEffect
-        // A downloaded playlist's page is a snapshot of the same folder and goes
-        // stale for the same reasons — and it is the one page a delete can empty
-        // out entirely, which is worth saying rather than leaving rows behind
-        // that play nothing.
-        if (open == "local:downloads" || Downloads.recordIdOf(open) != null) {
-            viewModel.reloadLocalDetail(open)
-        }
-    }
     LaunchedEffect(filterNonMusicAudio) {
         if (detail?.browseId == "local:all") {
             viewModel.reloadLocalDetail("local:all")
@@ -550,9 +490,6 @@ private fun BitChordApp(
     // Keeping the complete original row here lets Revert restore the exact
     // video upload, including its title and playlist identity, rather than
     // trying to reconstruct it from the catalogue match.
-    var convertedFromVideo by remember { mutableStateOf<Song?>(null) }
-    var convertedAudioId by remember { mutableStateOf<String?>(null) }
-    var switchingAudioVersion by remember { mutableStateOf(false) }
 
     // Lyrics follow whatever is playing; duration lands a beat after the track.
     // Keyed on the lyric settings too, so turning a source on or off applies to
@@ -687,7 +624,7 @@ private fun BitChordApp(
         activeRadioSeed = null
         playJob = scope.launch {
             val resolvedSongs = songs.map { s ->
-                if (s.localUri != null && !Downloads.isMissingLocalFile(s.localUri)) {
+                if (s.localUri != null) {
                     s
                 } else if (!s.localPath.isNullOrBlank() && java.io.File(s.localPath).exists()) {
                     s.copy(localUri = android.net.Uri.fromFile(java.io.File(s.localPath)).toString())
@@ -706,11 +643,6 @@ private fun BitChordApp(
     }
     LaunchedEffect(player.song?.videoId) {
         if (activeRadioSeed?.first != player.song?.videoId) activeRadioSeed = null
-        if (player.song?.videoId != convertedAudioId) {
-            convertedFromVideo = null
-            convertedAudioId = null
-            switchingAudioVersion = false
-        }
     }
 
     /**
@@ -730,82 +662,6 @@ private fun BitChordApp(
         }
     }
 
-    /**
-     * Starts the explicit station offered by every song overflow menu.
-     *
-     * The related tracks come from YouTube Music's own RDAMVM watch queue.
-     * Loading happens before the player is touched so a failed request cannot
-     * destroy the queue already playing. Once ready, the whole old queue is
-     * replaced in one Media3 operation.
-     */
-    val startRadio: (Song) -> Unit = { song ->
-        val originalController = controller
-        if (originalController != null) {
-            val request = ++playRequestGeneration
-            // Ignore AutoPlay's tail: it may legitimately grow while the
-            // request is in flight and does not mean the listener chose a
-            // different queue. A new album/song queue does.
-            val originalManualQueue = (0 until originalController.mediaItemCount)
-                .map { originalController.getMediaItemAt(it) }
-                .filterNot { it.fromAutoplay }
-                .map { it.mediaId }
-            scope.launch {
-                val seed = song.copy(radioName = song.title)
-                val related = loadAutoplayTracks(
-                    existing = listOf(seed),
-                    seedSong = seed,
-                    limit = INITIAL_RADIO_TRACKS,
-                ).getOrElse {
-                    if (request == playRequestGeneration) {
-                        Toast.makeText(context, R.string.couldnt_load_tracks, Toast.LENGTH_SHORT).show()
-                    }
-                    return@launch
-                }
-                if (related.isEmpty()) {
-                    if (request == playRequestGeneration) {
-                        Toast.makeText(context, R.string.couldnt_load_tracks, Toast.LENGTH_SHORT).show()
-                    }
-                    return@launch
-                }
-                val activeController = controller
-                val activeManualQueue = (0 until activeController.mediaItemCount)
-                    .map { activeController.getMediaItemAt(it) }
-                    .filterNot { it.fromAutoplay }
-                    .map { it.mediaId }
-                if (request != playRequestGeneration || activeManualQueue != originalManualQueue) {
-                    return@launch
-                }
-                // Cancel any armed crossfade/AutoPlay work and erase the old
-                // cold-start snapshot before the visible queue is replaced.
-                activeController.beginRadioQueue()
-                val currentIndex = activeController.currentMediaItemIndex
-                val currentItem = activeController.currentMediaItem
-                if (currentIndex >= 0 && currentItem?.mediaId == song.videoId) {
-                    // Keep the current MediaItem itself untouched. Replacing it,
-                    // even with the same song, reparses the source at position
-                    // zero and audibly stops/restarts the track.
-                    if (currentIndex + 1 < activeController.mediaItemCount) {
-                        activeController.removeMediaItems(currentIndex + 1, activeController.mediaItemCount)
-                    }
-                    if (currentIndex > 0) activeController.removeMediaItems(0, currentIndex)
-                    activeController.addMediaItems(1, related.map { it.toMediaItem() })
-                    activeRadioSeed = song.videoId to song.title
-                } else {
-                    activeRadioSeed = null
-                    activeController.playSongs(listOf(seed) + related, 0)
-                }
-                // Make this station — never the queue from before it — what a
-                // fresh process restores, even if it is killed immediately.
-                activeController.commitRadioQueue()
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.radio_started, song.title),
-                    Toast.LENGTH_SHORT,
-                ).show()
-                if (!playerDocked) showNowPlaying = true
-            }
-        }
-    }
     val addToQueue: (Song) -> Unit = { song ->
         scope.launch {
             // The end of what the user queued, not the end of the queue: a song
@@ -932,399 +788,15 @@ private fun BitChordApp(
     val addSongsToQueue: (List<Song>) -> Unit = { songs -> queueSongs(songs, false) }
     val playSongsNext: (List<Song>) -> Unit = { songs -> queueSongs(songs, true) }
 
-    // ---- Links from outside the app ----
-
-    /**
-     * A YouTube Music link tapped elsewhere on the device, a link shared into
-     * BitChord, or "play something" said to the assistant — see [MusicLink].
-     *
-     * Keyed on the controller as well as the request, because a link is as
-     * often as not what cold-starts the app: the session it has to play into is
-     * still connecting the first time this runs, and returning empty-handed
-     * without spending the request is what lets the second run serve it.
-     */
-    val linkRequest by MusicLink.pending.collectAsStateWithLifecycle()
-    LaunchedEffect(linkRequest, controller) {
-        val request = linkRequest ?: return@LaunchedEffect
-        // Nothing here can be served without somewhere to play it — even the
-        // branches that only push a page are a beat away from a tap on one of
-        // its rows, and half-serving a request would spend it.
-        val session = controller ?: return@LaunchedEffect
-        when (request) {
-            is LinkRequest.Track -> {
-                val song = YtMusicRepository.trackLinks(request.videoId).getOrNull()
-                if (song == null) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.couldnt_open_link),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                } else {
-                    // A link is one song named on purpose, which is exactly the
-                    // case [playRadio] exists for: play it and let AutoPlay
-                    // carry on, rather than queueing something around it.
-                    playRadio(song)
-                }
-            }
-            is LinkRequest.Page -> {
-                showNowPlaying = false
-                // Titled by the page itself once it lands — a link carries a
-                // browse id and nothing else. See MainViewModel.openDetail.
-                viewModel.openDetail(request.browseId, title = "")
-            }
-            is LinkRequest.Search -> {
-                val songs = if (!request.play) null else {
-                    YtMusicRepository.search(request.query, SearchFilter.SONGS).getOrNull()
-                        ?.filterIsInstance<SearchResult.Track>()
-                }
-                val top = songs?.firstOrNull()?.song
-                if (top != null) {
-                    playRadio(top)
-                } else {
-                    // Either the link was a search to look at, or "play X"
-                    // found nothing to start — and the results are a better
-                    // answer to a spoken request than silence is.
-                    showNowPlaying = false
-                    selectedTab = TAB_SEARCH
-                    viewModel.searchFor(request.query)
-                }
-            }
-            // "Play music", nothing named. The playback service restores its
-            // bounded queue before the controller connects, so this resumes
-            // both a live session and one recovered after process death.
-            LinkRequest.Resume -> if (session.mediaItemCount > 0) session.play()
-        }
-        MusicLink.handled()
-    }
-
     // ---- Album / playlist menu ----
 
-    /**
-     * Holding an album or playlist card, wherever one is drawn.
-     *
-     * Artists are left out. An artist page is a selection of their work rather
-     * than a running order, and "add Radiohead to the queue" has no answer that
-     * isn't a guess — so holding an artist card does nothing, as it did before.
-     */
-    val onBrowseLongPress: (ShelfItem) -> Unit = { item ->
-        val id = item.browseId
-        val type = id?.let { viewModel.browseTypeOf(it) }
-        if (id != null && type != BrowseType.ARTIST) {
-            browseActions = BrowseTarget(
-                browseId = id,
-                title = item.title,
-                subtitle = item.subtitle,
-                thumbnailUrl = item.thumbnailUrl,
-                type = type ?: BrowseType.OTHER,
-                downloadId = downloadIdFor(id),
-            )
-        }
-    }
-
-    /**
-     * The track a song card stands for, or null if the card is a collection.
-     *
-     * The card's own subtitle is billed as "Song • Chelsea Wolfe"; only the
-     * credit belongs in the field the player, mini player and everything
-     * downstream read.
-     */
-    val shelfSong: (ShelfItem) -> Song? = { item ->
-        item.videoId?.let { videoId ->
-            Song(
-                videoId = videoId,
-                title = item.title,
-                artist = InnertubeParser.artistFromSubtitle(item.subtitle),
-                thumbnailUrl = item.thumbnailUrl,
-            )
-        }
-    }
-
-    /**
-     * Holding a card on a feed whose shelves mix tracks with collections —
-     * Quick picks and Recently played are songs, Listen again is either.
-     *
-     * [onBrowseLongPress] alone answered only half of them: a track card
-     * carries a videoId and no browse id, so holding one fell through its
-     * null check and nothing opened. Dispatched on the same test as the tap
-     * below, so a card that plays a song offers the track menu and a card that
-     * opens a page offers the album / playlist one.
-     */
-    val onShelfLongPress: (ShelfItem) -> Unit = { item ->
-        val song = shelfSong(item)
-        if (song != null) openSongMenu(song) else onBrowseLongPress(item)
-    }
-
-    /**
-     * Hands [action] the target's whole track list.
-     *
-     * A card has no tracks behind it — its page was never opened — so the
-     * listing is fetched first, all of it, and the menu that asked has already
-     * closed by the time it lands. A release page's overflow passes the rows it
-     * is already showing and this is immediate.
-     *
-     * Album rows arrive with no album name of their own, the same way they do on
-     * the page (see `withAlbum` below), so the title is stamped on here too —
-     * otherwise a track queued from an album card reaches the player and the
-     * download folder with nothing to file it under.
-     */
+    /** Hands [action] the target's track list; groupings on this device carry their own rows. */
     val withBrowseSongs: (BrowseTarget, (List<Song>) -> Unit) -> Unit = { target, action ->
-        val stamp: (List<Song>) -> Unit = { songs ->
-            action(
-                if (target.type == BrowseType.ALBUM) {
-                    songs.map { it.copy(albumName = it.albumName ?: target.title) }
-                } else {
-                    songs
-                },
-            )
-        }
-        when {
-            target.songs.isNotEmpty() -> stamp(target.songs)
-            target.browseId == null ->
-                Toast.makeText(context, context.getString(R.string.no_tracks_here), Toast.LENGTH_SHORT).show()
-            else -> viewModel.collectSongs(target.browseId, target.thumbnailUrl) { result ->
-                result.fold(
-                    onSuccess = stamp,
-                    onFailure = {
-                        val message = it.message ?: context.getString(R.string.couldnt_load_tracks)
-                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                    },
-                )
-            }
-        }
-    }
-
-    // ---- Downloads ----
-    // Two permissions, and never both on one device: writing to the shared
-    // Music folder needs storage access below API 29 and none at all from
-    // 29 on, where MediaStore grants an app its own rows; notifications are
-    // only asked for from API 33. So the branches below are mutually exclusive
-    // by SDK level, and nothing here can stack two dialogs on each other.
-    var downloadPending by remember { mutableStateOf<List<Song>>(emptyList()) }
-    /**
-     * What the pending batch was asked for as, held alongside it for the same
-     * reason: the storage-permission dialog is a round trip through another
-     * process, and the release has to survive it or a whole album granted
-     * permission arrives as forty loose tracks.
-     */
-    var downloadPendingFrom by remember { mutableStateOf<DownloadTarget?>(null) }
-    val notifyPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { /* Refusing costs the progress notification, not the download. */ }
-    val storagePermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        val songs = downloadPending
-        val from = downloadPendingFrom
-        downloadPending = emptyList()
-        downloadPendingFrom = null
-        when {
-            songs.isEmpty() -> Unit
-            granted -> {
-                songs.forEach { Downloads.enqueue(context, it, from?.title) }
-                if (from != null) Downloads.markRequested(from.id, songs.map { it.videoId })
-            }
-            // The one case where refusing is fatal: below API 29 there is no
-            // other way to reach the Music folder.
-            else -> Toast
-                .makeText(context, context.getString(R.string.storage_required_save), Toast.LENGTH_SHORT)
-                .show()
-        }
-    }
-    val allFilesLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        val granted = LocalMediaRepository.hasStoragePermission(context)
-        hasStoragePermission = granted
-        hasAllFilesPermission = LocalMediaRepository.hasAllFilesPermission(context)
-        if (granted) {
-            viewModel.reloadLocalDetail("local:all")
-            viewModel.loadLocalMusic()
-        }
-    }
-    val mediaPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasStoragePermission = granted
-        if (granted) {
-            viewModel.reloadLocalDetail("local:all")
-            viewModel.loadLocalMusic()
+        if (target.songs.isNotEmpty()) {
+            action(target.songs)
         } else {
-            Toast.makeText(context, context.getString(R.string.storage_required_read), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.no_tracks_here), Toast.LENGTH_SHORT).show()
         }
-    }
-    val requestAudioPermission: () -> Unit = {
-        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        mediaPermissionLauncher.launch(perm)
-    }
-    val requestAllFilesAccess: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                val intent = LocalMediaRepository.createAllFilesAccessIntent(context)
-                allFilesLauncher.launch(intent)
-            }.onFailure {
-                LocalMediaRepository.requestAllFilesAccess(context)
-            }
-        } else {
-            requestAudioPermission()
-        }
-    }
-    val requestDefaultPermission: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            requestAllFilesAccess()
-        } else {
-            requestAudioPermission()
-        }
-    }
-    // Shared by the Library tab itself and by a shelf's "Show all" page, so a
-    // card opens the same way from either.
-    val onLibraryItemClick: (ShelfItem) -> Unit = { item ->
-        item.browseId?.let { id ->
-            if (id == "local:all" && !LocalMediaRepository.hasStoragePermission(context)) {
-                requestDefaultPermission()
-            }
-            // Left set rather than cleared: a card opened from a shelf's
-            // "Show all" page stacks a detail page over it exactly as one
-            // opened from the Library tab stacks over that, so back from the
-            // release lands on the grid rather than skipping past it. Every
-            // place that reads `libraryShowAll` alongside `detail` favours
-            // `detail` while both are set — see the AnimatedContent below.
-            viewModel.openDetail(
-                browseId = id,
-                title = item.title,
-                subtitle = item.subtitle,
-                thumbnailUrl = item.thumbnailUrl,
-            )
-        }
-    }
-    // Takes a list so a single tap on an album/playlist header can queue the
-    // whole thing — the permission dance only needs to happen once for the
-    // batch, not once per track.
-    //
-    // [from] is what the list *is*, when it is a release rather than a
-    // selection: an album or a playlist. It is recorded whole, so the Downloads
-    // page can offer the thing that was tapped back rather than the forty rows
-    // it decomposed into — see [Downloads.rememberCollection]. Null for a single
-    // track, which is not a release however many of them are asked for one at a
-    // time.
-    val startDownload: (List<Song>, DownloadTarget?) -> Unit = { requested, from ->
-        val saved = Downloads.saved.value
-        // Already on disk, and already queued or running: neither needs asking
-        // again. What's left is what a tap on "Download" actually means.
-        //
-        // The release's cover is stamped onto any row that hasn't got one, as a
-        // last check before the tap becomes a file.
-        //
-        // An album page bills its artwork once, in the header — its track rows
-        // carry no thumbnail at all, see [InnertubeParser.parseResponsiveListItem]
-        // — and a row that reaches [MediaTagger.artworkFor] with a null url is a
-        // track saved with no cover in the file and none in [SavedSongMetadata]
-        // either, so nothing downstream can draw one afterwards.
-        // `MainViewModel.withArtwork` normally fills those in as a page loads and
-        // covers the usual route here; this is the backstop for a list that
-        // reached this function some other way, and it is worth having precisely
-        // because the failure is silent and permanent — the file is written
-        // without a cover, and re-downloading adopts the untagged copy rather
-        // than replacing it.
-        val songs = requested
-            .filter { it.videoId !in saved }
-            .map { song ->
-                val cover = from?.thumbnailUrl
-                if (song.thumbnailUrl.isNullOrBlank() && !cover.isNullOrBlank()) {
-                    song.copy(thumbnailUrl = cover)
-                } else {
-                    song
-                }
-            }
-        // Asked here as well as inside [Downloads.enqueue] — not instead of it.
-        // Enqueue is the invariant and has to refuse whoever calls it, including
-        // the storage-permission continuation below, which resumes long enough
-        // after this check for the connection to have changed under it. This is
-        // the one place that knows the tap was for forty tracks and can say so
-        // once, rather than leaving forty identical failed rows to be read.
-        val blocked = songs.isNotEmpty() && !AppSettings.downloadsAllowedNow
-        if (songs.isNotEmpty() && !blocked) {
-            val needsStorage = AppSettings.exportDownloads.value && DownloadStore.needsLegacyPermission() &&
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                ) != PackageManager.PERMISSION_GRANTED
-
-            // Asked for here rather than at launch because here is where it means
-            // something: a download is the first thing this app does that the user
-            // is expected to walk away from.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-
-            if (needsStorage) {
-                downloadPending = songs
-                downloadPendingFrom = from
-                storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            } else {
-                songs.forEach { Downloads.enqueue(context, it, from?.title) }
-                if (from != null) Downloads.markRequested(from.id, songs.map { it.videoId })
-            }
-        }
-        // Recorded for everything that was asked for, not just what still has to
-        // be fetched: a release whose tracks are already on the device is still
-        // that release, and the point of the record is to group them. Skipped
-        // only when the whole batch was refused, since then there will be
-        // nothing on disk for it to group.
-        if (from != null && !blocked) {
-            Downloads.rememberCollection(from, requested)
-        }
-        when {
-            // The row's own icon reports a queued download, so a single tap
-            // normally needs no toast — but a refused one leaves the row exactly
-            // as it was, and a button that visibly does nothing is worse than a
-            // long message. So this one is said whatever the count.
-            blocked -> Toast.makeText(
-                context,
-                context.getString(R.string.wifi_only_download_refusal),
-                Toast.LENGTH_LONG,
-            ).show()
-            requested.size > 1 -> {
-                val message = if (songs.isEmpty()) {
-                    context.getString(R.string.already_downloaded)
-                } else {
-                    context.resources.getQuantityString(
-                        R.plurals.downloading_song_count,
-                        songs.size,
-                        songs.size,
-                    )
-                }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-    /**
-     * One track on its own, which is never a release.
-     *
-     * A track reached through AutoPlay or a radio queue often has no duration
-     * string at all — YouTube's watch-queue rows don't always send
-     * `lengthText` — while the player itself knows exactly how long the same
-     * track runs once it has loaded. Backfilled from there when it's the song
-     * on screen, so downloading it isn't handed a duration of zero and
-     * silently skipped for lyrics — see [LyricsTag.forTrack].
-     */
-    val downloadSong: (Song) -> Unit = { song ->
-        val withDuration = if (song.durationMillis() <= 0L &&
-            player.song?.videoId == song.videoId && player.durationMs > 0L
-        ) {
-            song.copy(durationText = formatDurationText(player.durationMs))
-        } else {
-            song
-        }
-        startDownload(listOf(withDuration), null)
     }
 
     // Content padding leaves room for the frosted bar above and the tab bar
@@ -1363,28 +835,8 @@ private fun BitChordApp(
     // since the pane never goes down; on a phone it is when the sheet is
     // raised, so playing an album from the mini player still costs nothing.
     val playerShowing = playerDocked || showNowPlaying
-    var links by remember { mutableStateOf<Song?>(null) }
-    LaunchedEffect(player.song?.videoId, playerShowing) {
-        links = null
-        linksLoading = false
-        if (!playerShowing) return@LaunchedEffect
-        val current = player.song ?: return@LaunchedEffect
-        if (current.albumId != null && current.artistId != null) return@LaunchedEffect
-        linksLoading = true
-        links = YtMusicRepository.trackLinks(current.videoId).getOrNull()
-        linksLoading = false
-    }
     val playerSong = player.song?.let { current ->
-        val extra = links?.takeIf { it.videoId == current.videoId }
-        val enriched = if (extra != null) {
-            current.copy(
-                artistId = current.artistId ?: extra.artistId,
-                albumId = current.albumId ?: extra.albumId,
-                albumName = current.albumName ?: extra.albumName,
-            )
-        } else {
-            current
-        }
+        val enriched = current
         // For local songs that never received YouTube browse IDs, synthesize
         // non-null IDs so the title/artist text in NowPlayingScreen remains
         // clickable. The onOpenAlbum/onOpenArtist callbacks use albumName and
@@ -1423,50 +875,6 @@ private fun BitChordApp(
             isLoading = player.isLoading,
             positionMs = player.position.positionMs,
             durationMs = player.durationMs,
-            isAudioVersion = convertedAudioId == song.videoId,
-            audioVersionSwitching = switchingAudioVersion,
-            qualityUpgraded = player.isQualityUpgraded,
-            onToggleAudioVersion = audioVersion@{
-                val c = controller ?: return@audioVersion
-                val index = c.currentMediaItemIndex
-                if (index !in 0 until c.mediaItemCount) return@audioVersion
-                val original = convertedFromVideo
-                if (original != null && convertedAudioId == song.videoId) {
-                    val position = c.currentPosition
-                    val wasPlaying = c.isPlaying
-                    c.replaceMediaItem(index, original.toMediaItem())
-                    c.seekTo(index, position)
-                    if (wasPlaying) c.play()
-                    convertedFromVideo = null
-                    convertedAudioId = null
-                    return@audioVersion
-                }
-                if (!song.isVideo || switchingAudioVersion) return@audioVersion
-                scope.launch {
-                    switchingAudioVersion = true
-                    TrackLog.d("Player", "audio switch requested for '${song.title}'", song.videoId)
-                    val audio = runCatching { YtMusicRepository.resolveAudio(song) }.getOrNull()
-                    switchingAudioVersion = false
-                    // A match can be absent or the listener may have skipped
-                    // while it was being found. Neither should change a queue.
-                    if (audio == null || audio.videoId == song.videoId) {
-                        TrackLog.w("Player", "audio switch found no distinct official song", song.videoId)
-                        return@launch
-                    }
-                    if (c.currentMediaItemIndex != index || c.currentMediaItem?.mediaId != song.videoId) {
-                        TrackLog.d("Player", "audio switch discarded; listener changed track", song.videoId)
-                        return@launch
-                    }
-                    val position = c.currentPosition
-                    val wasPlaying = c.isPlaying
-                    convertedFromVideo = song
-                    convertedAudioId = audio.videoId
-                    TrackLog.d("Player", "audio switch applying '${audio.title}' (${audio.videoId})", song.videoId)
-                    c.replaceMediaItem(index, audio.copy(isVideoOrigin = true).toMediaItem())
-                    c.seekTo(index, position)
-                    if (wasPlaying) c.play()
-                }
-            },
             onPlayPause = {
                 controller?.let { if (it.isPlaying) it.pause() else it.play() }
             },
@@ -1732,38 +1140,16 @@ private fun BitChordApp(
                         val localState = page.songs
                         val localSongs = (localState as? com.music.bitchord.data.model.UiState.Success)
                             ?.data.orEmpty()
-                        // Only the Downloads folder has releases behind it: Local
-                        // Music is files this app never asked for, so there is
-                        // nothing on record about how they were grouped. Keyed on
-                        // the record as well as the list, so downloading an album
-                        // while its folder is open adds the folder rather than
-                        // waiting for the page to be reopened.
-                        val downloadCollections = remember(localSongs, savedCollections) {
-                            if (page.browseId == "local:downloads") {
-                                Downloads.collectionsAmong(localSongs)
-                            } else {
-                                emptyList()
-                            }
-                        }
                         LocalMusicScreen(
                             songs = localSongs,
-                            collections = downloadCollections,
-                            isDownloads = page.browseId == "local:downloads",
                             currentSong = player.song,
                             isPlaying = player.isPlaying,
                             isRefreshing = isRefreshingLocalMusic,
                             onRefresh = {
-                                if (page.browseId == "local:downloads") {
-                                    viewModel.reloadLocalDetail("local:downloads", isPullToRefresh = true)
-                                } else if (page.browseId == "local:all") {
+                                if (page.browseId == "local:all") {
                                     viewModel.reloadLocalDetail("local:all", isPullToRefresh = true)
                                 }
                                 viewModel.loadLocalMusic(isPullToRefresh = true)
-                            },
-                            onDeleteDownloads = { selected ->
-                                scope.launch {
-                                    selected.forEach { song -> Downloads.delete(context, song.videoId) }
-                                }
                             },
                             onSongClick = play,
                             onSongLongPress = openSongMenu,
@@ -1778,13 +1164,6 @@ private fun BitChordApp(
                             // a page, so the menu is handed the rows themselves — there
                             // is no id anything could be fetched with.
                             onCollectionLongPress = { label, grouped ->
-                                // An artist grouping is never one of these — only a
-                                // release downloaded whole has a record to match,
-                                // which is exactly the distinction `asked` draws in
-                                // `albumEntries`.
-                                val downloadId = downloadCollections.firstOrNull {
-                                    it.title == label && it.songs == grouped
-                                }?.id
                                 browseActions = BrowseTarget(
                                     browseId = null,
                                     title = label,
@@ -1793,7 +1172,6 @@ private fun BitChordApp(
                                         .orEmpty(),
                                     thumbnailUrl = grouped.firstOrNull()?.thumbnailUrl,
                                     songs = grouped,
-                                    downloadId = downloadId,
                                 )
                             },
                             onSongTagsOrLyricsSaved = { viewModel.reloadLyrics(it) },
@@ -1833,7 +1211,6 @@ private fun BitChordApp(
                                     type = page.type,
                                     songs = pageSongs.map(withAlbum),
                                     fromCard = false,
-                                    downloadId = downloadIdFor(page.browseId),
                                 )
                             },
                             onBack = { viewModel.closeDetail() },
@@ -1850,8 +1227,6 @@ private fun BitChordApp(
                         } else {
                             LocalMusicScreen(
                                 songs = localSongs,
-                                collections = emptyList(),
-                                isDownloads = false,
                                 currentSong = player.song,
                                 isPlaying = player.isPlaying,
                                 isRefreshing = isRefreshingLocalMusic,
@@ -1895,8 +1270,6 @@ private fun BitChordApp(
                         } else {
                             LocalMusicScreen(
                                 songs = localSongs,
-                                collections = emptyList(),
-                                isDownloads = false,
                                 currentSong = player.song,
                                 isPlaying = player.isPlaying,
                                 isRefreshing = isRefreshingLocalMusic,
@@ -1942,8 +1315,6 @@ private fun BitChordApp(
                         } else {
                             LocalMusicScreen(
                                 songs = localSongs,
-                                collections = emptyList(),
-                                isDownloads = false,
                                 currentSong = player.song,
                                 isPlaying = player.isPlaying,
                                 isRefreshing = isRefreshingLocalMusic,
@@ -2437,60 +1808,10 @@ private fun BitChordApp(
             }
         }
 
-        // ---- Download manager ----
-        // The batch view of what the top-bar indicator is counting. Dismissing
-        // it is what marks the batch seen, and marking it on the way *out*
-        // rather than on the way in is deliberate: it is the outcome the user is
-        // signing off on, and while the sheet is up there may not be one yet.
-        if (showDownloadManager) {
-            val closeDownloadManager = {
-                showDownloadManager = false
-                DownloadSession.markSeen()
-            }
-            BackHandler(onBack = closeDownloadManager)
-            ModalBottomSheet(
-                onDismissRequest = closeDownloadManager,
-                containerColor = MaterialTheme.colorScheme.background,
-            ) {
-                DownloadManagerSheet(onDismiss = closeDownloadManager)
-            }
-        }
-
         if (showEqualizerSheet) {
             EqualizerSheet(
                 onDismiss = { showEqualizerSheet = false },
             )
-        }
-
-        // ---- Add to playlist / new playlist ----
-        // One sheet for both, because they are one decision: the list of
-        // playlists with a way to make another. `creatingPlaylist` opens it
-        // straight onto the form, which is what the Library tile means.
-        if (playlistTarget != null || creatingPlaylist) {
-            val target = playlistTarget
-            val dismiss = {
-                playlistTarget = null
-                creatingPlaylist = false
-            }
-            ModalBottomSheet(
-                onDismissRequest = dismiss,
-                containerColor = MaterialTheme.colorScheme.background,
-            ) {
-                PlaylistPickerSheet(
-                    playlists = playlists,
-                    loading = playlistsLoading,
-                    song = target,
-                    startCreating = target == null,
-                    onPick = { playlist ->
-                        target?.let { viewModel.addToPlaylist(playlist, it) }
-                        dismiss()
-                    },
-                    onCreate = { title, privacy ->
-                        viewModel.createPlaylist(title, privacy, target)
-                        dismiss()
-                    },
-                )
-            }
         }
 
         // ---- Album / playlist actions ----
@@ -2507,38 +1828,13 @@ private fun BitChordApp(
                     withBrowseSongs(target, action)
                 }
             }
-            // Whose playlist this is, asked here rather than carried in by
-            // whatever opened the sheet.
-            //
-            // Only the playlist's own page states it (see
-            // InnertubeParser.parsePlaylistOwned), so a card has to send for the
-            // answer and the sheet is already up by the time it lands — hence
-            // read as state rather than settled once when the target was built.
-            // Rename and Delete are absent until the answer says they apply, so
-            // the sheet's worst moment is a beat without them on the user's own
-            // playlist, rather than offering to delete a stranger's.
-            LaunchedEffect(target.browseId) {
-                viewModel.resolvePlaylistOwnership(target.browseId)
-            }
-            // Spelt out here rather than left to MainViewModel.editablePlaylist,
-            // which is the same rule over the same two lists: that reads them as
-            // plain values, which is right for a click handler and invisible to
-            // Compose. Both are read from collected state so this sheet actually
-            // recomposes when the answer arrives.
-            val ownedPlaylists by viewModel.playlistOwned.collectAsStateWithLifecycle()
-            val playlist = target.browseId
-                ?.takeIf { signedIn && ownedPlaylists[it] == true }
-                ?.let { id -> playlists.firstOrNull { it.browseId == id } }
-            val remote = target.browseId?.startsWith("local:") == false
-            val pinnedPlaylists by AppSettings.pinnedPlaylists.collectAsStateWithLifecycle()
-            val pinnableId = target.browseId?.takeIf { target.type == BrowseType.PLAYLIST }
             ModalBottomSheet(
                 onDismissRequest = { browseActions = null },
                 containerColor = MaterialTheme.colorScheme.background,
             ) {
                 BrowseActionsSheet(
                     // The live answer, not the one the target was built with.
-                    target = target.copy(playlist = playlist),
+                    target = target,
                     onPlayNext = act(playSongsNext),
                     onAddToQueue = act(addSongsToQueue),
                     onPlay = act { songs -> play(songs, 0) }.takeIf { target.fromCard },
@@ -2549,78 +1845,6 @@ private fun BitChordApp(
                         QueueShuffle.enableForNextQueue()
                         play(songs, songs.indices.random())
                     }.takeIf { target.fromCard },
-                    onOpen = target.browseId
-                        ?.takeIf { target.fromCard }
-                        ?.let { id ->
-                            {
-                                browseActions = null
-                                viewModel.openDetail(
-                                    browseId = id,
-                                    title = target.title,
-                                    subtitle = target.subtitle,
-                                    thumbnailUrl = target.thumbnailUrl,
-                                    type = target.type,
-                                )
-                            }
-                        },
-                    // The one place a whole release is asked for, from a card and
-                    // from the release's own page alike — its header spends that
-                    // spot on the search now. Nothing on this device needs
-                    // fetching to be on it, so a local page is the exception.
-                    // What the target carries that the tracks don't is the
-                    // release's own name and cover, which is exactly what the
-                    // record wants.
-                    onDownloadAll = act { songs ->
-                        startDownload(
-                            songs,
-                            target.browseId
-                                ?.takeIf { target.type != BrowseType.ARTIST }
-                                ?.let { id ->
-                                    DownloadTarget(
-                                        id = id,
-                                        title = target.title,
-                                        subtitle = target.subtitle,
-                                        thumbnailUrl = target.thumbnailUrl,
-                                        playlist = target.type == BrowseType.PLAYLIST,
-                                    )
-                                },
-                        )
-                    }.takeIf { remote },
-                    isPinned = pinnableId != null && pinnableId in pinnedPlaylists,
-                    onTogglePin = pinnableId?.let { id ->
-                        {
-                            val nowPinned = AppSettings.togglePinnedPlaylist(id)
-                            if (!nowPinned && id !in pinnedPlaylists) {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(
-                                        R.string.pinned_playlist_limit,
-                                        AppSettings.MAX_PINNED_PLAYLISTS,
-                                    ),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                            browseActions = null
-                        }
-                    },
-                    onRename = playlist?.let { p ->
-                        { name: String ->
-                            browseActions = null
-                            viewModel.renamePlaylist(p, name)
-                        }
-                    },
-                    onDelete = playlist?.let { p ->
-                        {
-                            browseActions = null
-                            viewModel.deletePlaylist(p)
-                        }
-                    },
-                    onDeleteDownload = target.downloadId?.let { id ->
-                        {
-                            browseActions = null
-                            scope.launch { Downloads.deleteCollection(context, id) }
-                        }
-                    },
                 )
             }
         }
