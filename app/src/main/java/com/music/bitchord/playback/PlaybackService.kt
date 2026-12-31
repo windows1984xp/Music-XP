@@ -3362,7 +3362,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch {
-            AppSettings.syncedLyrics.distinctUntilChanged().collect {
+            AppSettings.syncedLyrics.collect {
                 loadLyricsForCurrentTrack()
             }
         }

@@ -199,7 +199,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.lyrics.LrcParser
 import com.music.bitchord.data.lyrics.LyricLine
-import com.music.bitchord.ui.components.LyricsLogConsole
 import com.music.bitchord.ui.player.components.DoubleTapSeekArea
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.AudioQuality
@@ -1929,15 +1928,7 @@ fun NowPlayingScreen(
                         // Full-screen log console — replaces the lyrics list while
                         // the debug panel is open. Same fade-in timing as the lyrics
                         // panel so the transition is identical from the user's side.
-                        LyricsLogConsole(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(top = HEADER_HEIGHT)
-                                .graphicsLayer {
-                                    alpha = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
-                                    translationY = (1f - p) * 26.dp.toPx()
-                                },
-                        )
+                        Spacer(Modifier.fillMaxSize())
                     } else {
                         LyricsPanel(
                             lines = lyrics.orEmpty(),
