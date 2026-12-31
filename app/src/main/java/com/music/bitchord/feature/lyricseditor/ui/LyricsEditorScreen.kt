@@ -59,14 +59,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.feature.lyricseditor.domain.model.LyricsEditorSource
-import com.music.bitchord.feature.lyricseditor.ui.components.LyricsDownloadDialog
-import com.music.bitchord.feature.lyricseditor.ui.components.LyricsDownloadSheet
 import com.music.bitchord.feature.lyricseditor.ui.components.LyricsEditorBottomBar
 import com.music.bitchord.feature.lyricseditor.ui.components.LyricsEditorHeader
 import com.music.bitchord.feature.lyricseditor.ui.components.LyricsEditorTopBar
-import com.music.bitchord.feature.lyricseditor.ui.components.LyricsSearchResultsDialog
-import com.music.bitchord.feature.lyricseditor.ui.components.LyricsSearchResultsSheet
-import com.music.bitchord.feature.lyricseditor.ui.components.LyricsSelectorDialog
 import com.music.bitchord.feature.lyricseditor.ui.components.LyricsSourcePillSelector
 import com.music.bitchord.feature.lyricseditor.ui.viewmodel.LyricsEditorViewModel
 import androidx.compose.ui.graphics.luminance
@@ -92,12 +87,7 @@ fun LyricsEditorScreen(
     val currentText by viewModel.currentText.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
-    val candidateResult by viewModel.candidateResult.collectAsState()
-    val searchResults by viewModel.searchResults.collectAsState()
-    val isSearchingResults by viewModel.isSearchingResults.collectAsState()
 
-    var showDownloadDialog by remember { mutableStateOf(false) }
-    var showSearchResultsDialog by remember { mutableStateOf(false) }
     var textFieldValue by remember { mutableStateOf(TextFieldValue(currentText)) }
 
     val lineCount = remember(currentText) {
@@ -198,13 +188,6 @@ fun LyricsEditorScreen(
                             Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}")
                         )
                         context.startActivity(fallback)
-                    }
-                },
-                onDownloadClick = {
-                    if (searchResults.isNotEmpty()) {
-                        showSearchResultsDialog = true
-                    } else {
-                        showDownloadDialog = true
                     }
                 },
                 onSaveClick = {
@@ -383,57 +366,4 @@ fun LyricsEditorScreen(
         }
     }
 
-    if (showDownloadDialog) {
-        LyricsDownloadSheet(
-            initialTitle = song.title,
-            initialArtist = song.artist,
-            initialAlbum = song.albumName,
-            hasPreviousResults = searchResults.isNotEmpty(),
-            previousResultsCount = searchResults.size,
-            onViewPreviousResultsClick = {
-                showDownloadDialog = false
-                showSearchResultsDialog = true
-            },
-            onDismissRequest = { showDownloadDialog = false },
-            onAutoDownloadClick = { title, artist, album, providers ->
-                showDownloadDialog = false
-                viewModel.autoDownload(title, artist, album, providers)
-            },
-            onSearchAllClick = { title, artist, album, providers ->
-                showDownloadDialog = false
-                showSearchResultsDialog = true
-                viewModel.searchAllProviders(title, artist, album, providers)
-            },
-        )
-    }
-
-    if (showSearchResultsDialog) {
-        LyricsSearchResultsSheet(
-            results = searchResults,
-            isSearching = isSearchingResults,
-            onDismissRequest = {
-                showSearchResultsDialog = false
-            },
-            onResultSelected = { item ->
-                showSearchResultsDialog = false
-                viewModel.applySearchResult(item)
-            },
-            onRefineSearchClick = {
-                showSearchResultsDialog = false
-                showDownloadDialog = true
-            },
-            onResearchClick = {
-                viewModel.research()
-            },
-        )
-    }
-
-    if (candidateResult != null) {
-        LyricsSelectorDialog(
-            onDismissRequest = { viewModel.dismissCandidateDialog() },
-            onModeSelected = { mode ->
-                viewModel.applyCandidateSelection(mode)
-            },
-        )
-    }
 }

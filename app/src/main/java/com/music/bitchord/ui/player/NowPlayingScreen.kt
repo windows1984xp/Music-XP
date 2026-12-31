@@ -199,7 +199,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.lyrics.LrcParser
 import com.music.bitchord.data.lyrics.LyricLine
-import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.ui.components.LyricsLogConsole
 import com.music.bitchord.ui.player.components.DoubleTapSeekArea
 import com.music.bitchord.data.settings.AppSettings
@@ -645,7 +644,7 @@ fun NowPlayingScreen(
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
     lyrics: List<LyricLine>?,
-    lyricsSource: LyricsSource?,
+    lyricsSource: String?,
     lyricsUnavailable: Boolean,
     /** The width of the window the player is in — see [fullBleedArtworkAvailable]. */
     windowWidth: Dp,
@@ -2172,7 +2171,7 @@ fun NowPlayingScreen(
                     ) {
                         Text(
                             text = when {
-                                lyricsSource != null -> stringResource(R.string.lyrics_by, lyricsSource.label)
+                                lyricsSource != null -> stringResource(R.string.lyrics_by, lyricsSource)
                                 lyrics.isNullOrEmpty() -> stringResource(R.string.no_lyrics_found)
                                 else -> stringResource(R.string.lyrics_saved_with_download)
                             },

@@ -151,7 +151,6 @@ fun SettingsScreen(
     /** The window's width, for the gates that depend on it. */
     windowWidth: Dp,
     onOpenReplay: () -> Unit,
-    onLyricsSources: () -> Unit,
     onAppLanguage: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
@@ -173,8 +172,6 @@ fun SettingsScreen(
     val legacyMeshGradient by AppSettings.legacyMeshGradient.collectAsStateWithLifecycle()
     val syncedLyrics by AppSettings.syncedLyrics.collectAsStateWithLifecycle()
     val autoEmbedLyrics by AppSettings.autoEmbedLyrics.collectAsStateWithLifecycle()
-    val lyricsSources by AppSettings.lyricsSources.collectAsStateWithLifecycle()
-    val lyricsSourceOrder by AppSettings.lyricsSourceOrder.collectAsStateWithLifecycle()
     val showLyricsLogs by AppSettings.showLyricsLogs.collectAsStateWithLifecycle()
     val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
     val sessionId by AppSettings.audioSessionId.collectAsStateWithLifecycle()
@@ -608,17 +605,6 @@ fun SettingsScreen(
                         )
                     },
                     onClick = { AppSettings.setAutoEmbedLyrics(!autoEmbedLyrics) },
-                )
-                RowDivider()
-                SettingsRow(
-                    icon = Icons.Rounded.Language,
-                    title = stringResource(R.string.lyrics_sources),
-                    subtitle = lyricsSourceOrder
-                        .filter { it in lyricsSources }
-                        .joinToString(", ") { it.label }
-                        .ifEmpty { stringResource(R.string.no_lyrics_sources_enabled) },
-                    trailing = { Chevron() },
-                    onClick = onLyricsSources,
                 )
             }
         }

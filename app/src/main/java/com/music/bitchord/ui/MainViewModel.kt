@@ -15,8 +15,6 @@ import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.lyrics.EmbeddedLyrics
 import com.music.bitchord.data.lyrics.LyricLine
-import com.music.bitchord.data.lyrics.LyricsRepository
-import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.data.lyrics.toLrc
 import com.music.bitchord.feature.lyricseditor.data.LocalLyricsManager
 import kotlinx.coroutines.Dispatchers
@@ -223,8 +221,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val lyrics: StateFlow<List<LyricLine>?> = _lyrics.asStateFlow()
 
     /** Which of the four databases [lyrics] came from, for the panel's credit. */
-    private val _lyricsSource = MutableStateFlow<LyricsSource?>(null)
-    val lyricsSource: StateFlow<LyricsSource?> = _lyricsSource.asStateFlow()
+    private val _lyricsSource = MutableStateFlow<String?>(null)
+    val lyricsSource: StateFlow<String?> = _lyricsSource.asStateFlow()
 
     /**
      * Whether the lookup for the current track has finished. [lyrics] alone
@@ -243,7 +241,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * than leaving the last answer sitting on a player that would now find a
      * different one.
      */
-    private var lyricsFor: Pair<String, Set<LyricsSource>>? = null
+    private var lyricsFor: Pair<String, Boolean>? = null
     private var lastSong: Song? = null
 
     /**
@@ -274,12 +272,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             albumName = album,
             localUri = localUri,
         )
-        val sources = if (AppSettings.syncedLyrics.value) {
-            AppSettings.lyricsSources.value
-        } else {
-            emptySet()
-        }
-        val key = videoId to sources
+        val key = videoId to AppSettings.syncedLyrics.value
         if (!force && lyricsFor == key) return
         lyricsFor = key
         _lyrics.value = null
@@ -306,46 +299,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
-            if (sources.isEmpty()) {
-                // Switched off, or every source unticked. Nothing to look up.
-                _lyricsChecked.value = true
-                return@launch
-            }
-
-            if (durationMs <= 0L) {
-                // Duration arrives a beat after the track does; wait for it.
-                lyricsFor = null
-                return@launch
-            }
-
-            val found = LyricsRepository.lyrics(
-                videoId, title, artist, durationMs, album, sources,
-                AppSettings.lyricsSourceOrder.value, AppSettings.prioritizeSyllableSync.value,
-            )
-            _lyrics.value = found?.lines
-            _lyricsSource.value = found?.source
+            // No online lookup: only lyrics stored with the file or beside it.
             _lyricsChecked.value = true
-
-            // Automatically embed online lyrics into the local music file in the background
-            if (found != null && found.lines.isNotEmpty() && AppSettings.autoEmbedLyrics.value) {
-                val effectiveUri = localUri ?: song?.localUri
-                val effectivePath = song?.localPath
-                if (effectiveUri != null || !effectivePath.isNullOrBlank()) {
-                    val targetSong = song ?: Song(
-                        videoId = videoId,
-                        title = title,
-                        artist = artist,
-                        albumName = album,
-                        thumbnailUrl = null,
-                        localUri = effectiveUri,
-                        localPath = effectivePath,
-                    )
-                    val lrcText = found.lines.toLrc()
-                    viewModelScope.launch(Dispatchers.IO) {
-                        LocalLyricsManager.autoEmbedLyrics(getApplication(), targetSong, lrcText)
-                    }
-                }
-            }
         }
     }
 

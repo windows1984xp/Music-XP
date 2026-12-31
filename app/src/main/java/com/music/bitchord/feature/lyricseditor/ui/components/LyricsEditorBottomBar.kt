@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.sp
 fun LyricsEditorBottomBar(
     enabled: Boolean,
     onSearchClick: () -> Unit,
-    onDownloadClick: () -> Unit,
     onSaveClick: () -> Unit,
     onPasteClick: () -> Unit,
     onSelectAllClick: () -> Unit,
@@ -96,23 +95,7 @@ fun LyricsEditorBottomBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search online lyrics",
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-
-                // Download/Fetch
-                IconButton(
-                    onClick = onDownloadClick,
-                    enabled = enabled,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Download lyrics",
+                        contentDescription = "Search the web for lyrics",
                         modifier = Modifier.size(22.dp),
                     )
                 }

@@ -63,7 +63,6 @@ import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.lyrics.EmbeddedLyrics
 import com.music.bitchord.data.lyrics.LyricLine
-import com.music.bitchord.data.lyrics.LyricsRepository
 import com.music.bitchord.data.lyrics.toLrc
 import com.music.bitchord.feature.lyricseditor.data.LocalLyricsManager
 import com.music.bitchord.data.model.NOTIFICATION_ART_PX
@@ -3363,14 +3362,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch {
-            combine(
-                AppSettings.syncedLyrics,
-                AppSettings.lyricsSources,
-                AppSettings.lyricsSourceOrder,
-                AppSettings.prioritizeSyllableSync,
-            ) { synced, sources, order, prio ->
-                synced to sources
-            }.distinctUntilChanged().collect {
+            AppSettings.syncedLyrics.distinctUntilChanged().collect {
                 loadLyricsForCurrentTrack()
             }
         }
@@ -3494,23 +3486,6 @@ class PlaybackService : MediaLibraryService() {
             var lines: List<LyricLine>? = null
             if (targetUri != null) {
                 lines = EmbeddedLyrics.forUri(this@PlaybackService, targetUri)
-            }
-            if (lines == null) {
-                val found = LyricsRepository.lyrics(
-                    videoId = currentSong.videoId,
-                    title = currentSong.title,
-                    artist = currentSong.artist,
-                    durationMs = trackDurationMs,
-                    album = currentSong.albumName,
-                    sources = AppSettings.lyricsSources.value,
-                    order = AppSettings.lyricsSourceOrder.value,
-                    prioritizeSyllableSync = AppSettings.prioritizeSyllableSync.value,
-                )
-                lines = found?.lines
-                if (!lines.isNullOrEmpty() && AppSettings.autoEmbedLyrics.value && (targetUri != null || !currentSong.localPath.isNullOrBlank())) {
-                    val lrcText = lines.toLrc()
-                    LocalLyricsManager.autoEmbedLyrics(this@PlaybackService, currentSong, lrcText)
-                }
             }
             withContext(Dispatchers.Main) {
                 serviceLyrics = lines
