@@ -196,13 +196,11 @@ import com.music.bitchord.ui.haptics.Haptic
 import com.music.bitchord.ui.haptics.rememberHaptics
 import com.music.bitchord.ui.icons.BitChordIcons
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.lyrics.LrcParser
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.ui.player.components.DoubleTapSeekArea
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.AudioQuality
-import com.music.bitchord.data.model.LikeStatus
 import com.music.bitchord.data.model.PLAYER_ART_PX
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
@@ -600,11 +598,8 @@ fun NowPlayingScreen(
     positionMs: Long,
     durationMs: Long,
     /** True only while this current item is the manual catalogue-audio match. */
-    isAudioVersion: Boolean,
     /** A catalogue lookup is in progress for this video's manual conversion. */
-    audioVersionSwitching: Boolean,
     /** The player has just swapped this item to a higher-quality source. */
-    qualityUpgraded: Boolean,
     queue: List<Song>,
     queueIndex: Int,
     hasPrevious: Boolean,
@@ -612,9 +607,6 @@ fun NowPlayingScreen(
     repeatMode: Int,
     shuffleEnabled: Boolean,
     autoplayEnabled: Boolean,
-    signedIn: Boolean,
-    likeStatus: LikeStatus,
-    onToggleLike: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -631,7 +623,6 @@ fun NowPlayingScreen(
      * freshest duration is.
      */
     onSeekFraction: (Float) -> Unit,
-    onToggleAudioVersion: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleAutoplay: () -> Unit,
@@ -711,19 +702,7 @@ fun NowPlayingScreen(
         lyricsOpen = false
         lyricsLogsOpen = false
     }
-    // A brief, non-modal confirmation that the three-dot menu now contains a
-    // way back to the original YouTube rendition. The control keeps its usual
-    // action — opening the menu — so the cue teaches rather than surprises.
-    var showRevertCue by remember(song.videoId) { mutableStateOf(false) }
-    LaunchedEffect(song.videoId, qualityUpgraded) {
-        if (!qualityUpgraded) {
-            showRevertCue = false
-            return@LaunchedEffect
-        }
-        showRevertCue = true
-        delay(REVERT_CUE_MS)
-        showRevertCue = false
-    }
+    val showRevertCue = false
 
     // Lyrics are meant to be read continuously, so prevent the device's
     // normal screen timeout only while this panel is visible. SideEffect keeps
@@ -1440,8 +1419,7 @@ fun NowPlayingScreen(
             // Read up here rather than down by the scrubber: the stats-for-nerds
             // line now lives inside the sleeve itself, so the art Box below
             // needs these before the seek bar does.
-            val showNerdStats by AppSettings.showNerdStats.collectAsStateWithLifecycle()
-            val nerdStats by NerdStats.current.collectAsStateWithLifecycle()
+
             // Height the artwork block below turns out not to need, spent by the
             // controls at the foot of the screen. Filled in from inside the box,
             // where the sleeve's real size is known; see [lastControlSpread].
@@ -1768,61 +1746,7 @@ fun NowPlayingScreen(
                         // sleeve's corners, shadow and paused shrink for free.
                     }
 
-                    // Measured stats, pinned to the sleeve's own bottom-centre
-                    // rather than squeezed under the seek bar with the
-                    // "Lossless" badge — the badge is a claim, this is the
-                    // evidence, and the two no longer swap for each other on a
-                    // tap. Fades out with the sleeve as it collapses to a
-                    // thumbnail, where there's no room to read it anyway.
-                    if (showNerdStats && p < 0.5f) {
-                        // A plain white line reads fine over the usual dark
-                        // tile, but a light stretch of an animated cover — sky,
-                        // snow, a pale sleeve — washes it out entirely. The
-                        // shadow costs nothing on a dark background and is what
-                        // keeps it legible on a bright one.
-                        val nerdStyle = MaterialTheme.typography.labelSmall.copy(
-                            shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.55f),
-                                offset = Offset(0f, 1f),
-                                blurRadius = 4f,
-                            ),
-                        )
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                                .graphicsLayer { alpha = 1f - p * 2f },
-                        ) {
-                            nerdStats?.describe(context)?.let { stats ->
-                                Text(
-                                    text = stats,
-                                    style = nerdStyle,
-                                    color = Color.White.copy(alpha = 0.65f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
                     }
-                    }
-                }
-
-                // Video uploads begin as their own audio, immediately. This
-                // frosted, pill-shaped control is the one explicit opt-in to a
-                // catalogue match; after a successful swap it becomes Revert
-                // so a bad match is one tap away from the original upload.
-                if ((song.isVideo || isAudioVersion) && !lyricsOpen && p < 0.5f) {
-                    VideoAudioVersionButton(
-                        audioVersion = isAudioVersion,
-                        loading = audioVersionSwitching,
-                        onClick = onToggleAudioVersion,
-                        hazeState = playerHaze,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .offset(y = artTop - 20.dp),
-                    )
                 }
 
                 // Sits in the gap under the sleeve, clear of its rounded
@@ -2055,24 +1979,6 @@ fun NowPlayingScreen(
                     scrubbing = false
                 },
             )
-            val wifiQuality by AppSettings.audioQualityWifi.collectAsStateWithLifecycle()
-            val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
-            val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
-            // Whether this playback session is even asking for a lossless
-            // stream — the same computation SourceResolver.requestForNow()
-            // makes, mirrored here so "Loading lossless" only appears when a
-            // lossless fetch is actually in flight, not on every buffering
-            // YouTube track.
-            val losslessRequested =
-                (if (metered == true) cellularQuality else wifiQuality) == AudioQuality.LOSSLESS
-            // Whether a module is still racing YouTube for this exact track —
-            // see [NerdStats.racingLossless]. YouTube can win that race and
-            // already be playing while the module lookup is still running
-            // detached in the background, and the badge should keep saying
-            // "loading" through that stretch rather than going blank only to
-            // possibly say "loading" again a moment later.
-            val racingLossless by NerdStats.racingLossless.collectAsStateWithLifecycle()
-            val stillRacing = song.videoId in racingLossless
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2100,15 +2006,6 @@ fun NowPlayingScreen(
                 // a digit's worth every time a minute rolls over, which was
                 // dragging this along with it every tick. The screen's center
                 // doesn't move.
-                LosslessOrStats(
-                    isLoading = isLoading,
-                    stillRacing = stillRacing,
-                    losslessRequested = losslessRequested,
-                    nerdStats = nerdStats,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 8.dp),
-                )
             }
 
             if (lyricsOpen) {
@@ -2345,8 +2242,8 @@ fun NowPlayingScreen(
                 )
                 val isLocal = song.localUri != null
                 val isLocalFav = isLocal && ((song.localUri?.toString() in favoriteIds) || (song.videoId in favoriteIds))
-                val liked = if (isLocal) isLocalFav else (likeStatus == LikeStatus.LIKE)
-                val likeAvailable = isLocal || signedIn
+                val liked = isLocalFav
+                val likeAvailable = isLocal
                 BottomGlyph(
                     icon = if (liked) BitChordIcons.HeartFilled else BitChordIcons.Heart,
                     contentDescription = stringResource(
@@ -2355,8 +2252,6 @@ fun NowPlayingScreen(
                     onClick = {
                         if (isLocal) {
                             LocalFavoritesStore.toggleFavorite(song.localUri?.toString() ?: song.videoId)
-                        } else {
-                            onToggleLike()
                         }
                     },
                     highlighted = liked,
@@ -3293,60 +3188,6 @@ private fun LyricsLoadingLine(trackKey: Any, modifier: Modifier = Modifier) {
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.padding(vertical = 4.dp),
     )
-}
-
-@OptIn(ExperimentalHazeMaterialsApi::class)
-@Composable
-private fun VideoAudioVersionButton(
-    audioVersion: Boolean,
-    loading: Boolean,
-    onClick: () -> Unit,
-    hazeState: HazeState,
-    modifier: Modifier = Modifier,
-) {
-    val haptics = rememberHaptics()
-    val shape = RoundedCornerShape(percent = 50)
-    Box(
-        modifier = modifier
-            .height(44.dp)
-            .clip(shape)
-            .optimizedHazeEffect(
-                state = hazeState,
-                // The opaque surface used by the nav bar is too dark over a
-                // player cover. A faint material tint keeps the same glass
-                // blur while letting the artwork's colour show through.
-                style = HazeMaterials.regular(MaterialTheme.colorScheme.surface.copy(alpha = 0.16f)),
-            )
-            .background(Color.White.copy(alpha = 0.04f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            VideoAudioTab(
-                icon = Icons.Rounded.Videocam,
-                contentDescription = stringResource(R.string.revert_to_original),
-                selected = !audioVersion,
-                enabled = audioVersion && !loading,
-                onClick = {
-                    haptics.play(Haptic.Tap)
-                    onClick()
-                },
-            )
-            VideoAudioTab(
-                icon = BitChordIcons.MusicNote,
-                contentDescription = stringResource(R.string.convert_to_audio),
-                selected = audioVersion,
-                enabled = !audioVersion && !loading,
-                onClick = {
-                    haptics.play(Haptic.Tap)
-                    onClick()
-                },
-                loading = loading,
-            )
-        }
-    }
 }
 
 @Composable
@@ -4490,145 +4331,6 @@ private fun formatTime(ms: Long): String {
 }
 
 /**
- * The gap between the two timestamps under the seek bar: just the "Lossless"
- * badge when one applies, and nothing otherwise. The stats line that used to
- * fall back to lives inside the sleeve now (see the bottom-centre overlay on
- * the artwork Box above), so there is no tap here to swap it in — the two say
- * the same thing at different resolutions, both read off the stream being
- * decoded rather than off what a source offered to send.
- */
-@Composable
-private fun LosslessOrStats(
-    isLoading: Boolean,
-    stillRacing: Boolean,
-    losslessRequested: Boolean,
-    nerdStats: NerdStats.Snapshot?,
-    modifier: Modifier = Modifier,
-) {
-    when {
-        // Still resolving — either the player itself is buffering, or a
-        // module is still racing YouTube for this track in the background
-        // (see [NerdStats.racingLossless]) even though YouTube already won
-        // and is audible. Either way nothing measured yet to confirm with,
-        // so this is a statement of intent, not a result — no shimmer, so
-        // it never reads as "confirmed" before it is.
-        // [stillRacing] on its own, not gated on the lossless preference: a
-        // module outranks YouTube on the strength of the source order alone,
-        // so the lookup runs — and can come back lossless — with that switch
-        // off. Gating this on it left the badge blank through the wait and
-        // then jumped straight to "Hi-Res Lossless".
-        // The [isLoading] half is gated on `nerdStats == null` rather than
-        // `nerdStats?.isLossless != true`: `isLoading` is just
-        // `STATE_BUFFERING`, which a seek trips for a track whose quality
-        // question was already settled — swallowing back into cache still
-        // rebuffers. Gating on `!= true` read that rebuffer as "resolving"
-        // again and flashed "Upgrading Quality" over a track already known
-        // to be, say, Hi-Quality with no lossless copy anywhere. Once
-        // [nerdStats] exists there is something measured to show instead, so
-        // only a genuinely unmeasured track — or a real race via
-        // [stillRacing] — earns this label.
-        (stillRacing && nerdStats?.isLossless != true) ||
-            (isLoading && losslessRequested && nerdStats == null) -> LosslessLabel(
-            // What is already true, ahead of what is still being looked for.
-            // A race running over JioSaavn's 320kbps AAC and one running over
-            // YouTube's 160kbps Opus were both drawn as a bare "Upgrading
-            // Quality", which reads as "this is not good yet" — wrong on the
-            // first, where the track is already at the top of what lossy gets
-            // and the search is only chasing a lossless copy that may not
-            // exist. Naming the floor first makes the label describe a track
-            // rather than a wait.
-            //
-            // Decided on [NerdStats.Snapshot.isHiQuality] rather than on which
-            // source won, for the reason that property already gives: a
-            // 320kbps stream is a 320kbps stream wherever it came from. It is
-            // read off the stream rather than off what the module offered, so
-            // a JioSaavn AAC qualifies once its container has stated its rate;
-            // YouTube's Opus sits under the threshold and keeps the plain
-            // label it had.
-            text = if (nerdStats?.isHiQuality == true) {
-                stringResource(R.string.high_quality_upgrading)
-            } else {
-                stringResource(R.string.upgrading_quality)
-            },
-            animated = false,
-            modifier = modifier,
-        )
-        nerdStats?.isLossless == true -> LosslessLabel(
-            // Same line Tidal, Qobuz and Apple Music draw it at — see
-            // [NerdStats.Snapshot.isHiRes].
-            text = stringResource(if (nerdStats.isHiRes) R.string.hi_res_lossless else R.string.lossless),
-            // Shimmer is reserved for the thing that was asked for and
-            // confirmed. It is what makes the badge read as an achievement
-            // rather than a label, which only one of these two is.
-            animated = true,
-            modifier = modifier,
-        )
-        nerdStats?.isDolbyAtmos == true -> LosslessLabel(
-            text = "Dolby Atmos",
-            animated = true,
-            iconPainter = painterResource(R.drawable.ic_dolby_atmos),
-            modifier = modifier,
-        )
-        // Lossy, but the good end of lossy — a module's 320kbps tier, which
-        // for a great many tracks is the best copy that exists anywhere the
-        // app can reach. See [NerdStats.Snapshot.isHiQuality].
-        nerdStats?.isHiQuality == true -> LosslessLabel(
-            text = stringResource(R.string.high_quality),
-            animated = false,
-            modifier = modifier,
-        )
-        else -> {}
-    }
-}
-
-/** A quality glyph ahead of the status label. */
-@Composable
-private fun LosslessLabel(
-    text: String,
-    animated: Boolean,
-    modifier: Modifier = Modifier,
-    icon: ImageVector = Icons.Rounded.Headphones,
-    iconPainter: Painter? = null,
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val tint = Color.White.copy(alpha = if (animated) 0.7f else 0.45f)
-        if (iconPainter != null) {
-            Icon(
-                painter = iconPainter,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(width = 13.dp, height = 10.dp),
-            )
-        } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(13.dp),
-            )
-        }
-        Spacer(Modifier.width(4.dp))
-        if (animated) {
-            ShimmerText(text = text)
-        } else {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = (MaterialTheme.typography.labelMedium.fontSize.value + 1).sp,
-                ),
-                color = Color.White.copy(alpha = 0.45f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/**
  * "Lossless", with a highlight band sweeping left to right across it every
  * three seconds — confirmed, not just claimed, so it's worth the shine.
  *
@@ -4672,54 +4374,6 @@ private fun ShimmerText(text: String) {
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.onSizeChanged { widthPx = it.width },
     )
-}
-
-/**
- * "FLAC · 24-bit · 96.0 kHz · 4608 kbps · Stereo" — whichever of those the
- * player has actually reported. A figure it hasn't is dropped rather than
- * filled in, so a short line means little was known, never that something was
- * invented.
- *
- * Bitrate is stated for a lossless stream too, and is the rate its samples
- * decode to — 1411 for 16-bit/44.1kHz, 4608 for 24-bit/96kHz. It is the same
- * figure Tidal, Qobuz and Apple Music print next to a lossless track, and the
- * one a listener can carry from track to track; a FLAC's compressed rate
- * cannot, because it says more about how compressible that recording was than
- * about the copy being played.
- *
- * A stream that arrived worse than its source promised gets that stated
- * outright rather than left to be spotted — see [NerdStats.Snapshot.downgraded].
- */
-private fun NerdStats.Snapshot.describe(context: android.content.Context): String? {
-    val parts = buildList {
-        codecLabel(mimeType)?.let(::add)
-        bitDepth?.let { add(context.getString(R.string.bit_depth, it)) }
-        sampleRateHz?.let { add("%.1f kHz".format(Locale.ROOT, it / 1000f)) }
-        bitrateKbps?.let { add("$it kbps") }
-        channels?.let {
-            add(
-                when (it) {
-                    1 -> context.getString(R.string.mono)
-                    2 -> context.getString(R.string.stereo)
-                    else -> context.getString(R.string.channel_count, it)
-                },
-            )
-        }
-        if (downgraded) add(context.getString(R.string.downgraded_from, claimed?.summary.orEmpty()))
-    }
-    return parts.joinToString(" · ").takeIf { it.isNotEmpty() }
-}
-
-/** The codec under its usual name rather than its MIME type. */
-private fun codecLabel(mimeType: String?): String? = when {
-    mimeType == null -> null
-    mimeType.endsWith("opus") -> "Opus"
-    mimeType.endsWith("mp4a-latm") -> "AAC"
-    mimeType.endsWith("vorbis") -> "Vorbis"
-    mimeType.endsWith("mpeg") -> "MP3"
-    mimeType.endsWith("flac") -> "FLAC"
-    mimeType.endsWith("alac") -> "ALAC"
-    else -> mimeType.substringAfter('/').uppercase(Locale.ROOT)
 }
 
 

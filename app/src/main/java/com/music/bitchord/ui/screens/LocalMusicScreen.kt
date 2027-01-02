@@ -135,7 +135,6 @@ import com.music.bitchord.data.model.isSameTrackAs
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.LibraryViewType
 import com.music.bitchord.data.settings.LocalMusicSort
-import com.music.bitchord.download.DownloadedCollection
 import com.music.bitchord.ui.components.MessageState
 import com.music.bitchord.ui.components.PAGE_GUTTER
 import com.music.bitchord.ui.components.ROW_DIVIDER_INSET
@@ -212,12 +211,9 @@ fun LocalMusicScreen(
      * Empty for Local Music, where nothing was asked for through this app and
      * the tags are all there is.
      */
-    collections: List<DownloadedCollection> = emptyList(),
-    isDownloads: Boolean = false,
     currentSong: Song? = null,
     isPlaying: Boolean = false,
     /** Deletes the Downloads rows selected through this screen's long-press mode. */
-    onDeleteDownloads: ((List<Song>) -> Unit)? = null,
     initialTab: Int = LOCAL_TAB_SONGS,
     showTabRow: Boolean = false,
     modifier: Modifier = Modifier,
@@ -247,36 +243,12 @@ fun LocalMusicScreen(
 
     // Narrows whichever tab is showing — songs by title/artist/album, artists
     // and albums by name. Not saved across process death: a filter left on a
-    val sortOrder by if (isDownloads) {
-        AppSettings.downloadedMusicSort.collectAsStateWithLifecycle()
-    } else {
-        AppSettings.localMusicSort.collectAsStateWithLifecycle()
-    }
-    val artistSort by if (isDownloads) {
-        AppSettings.downloadedArtistSort.collectAsStateWithLifecycle()
-    } else {
-        AppSettings.localArtistSort.collectAsStateWithLifecycle()
-    }
-    val songsViewType by if (isDownloads) {
-        AppSettings.downloadedSongsViewType.collectAsStateWithLifecycle()
-    } else {
-        AppSettings.localSongsViewType.collectAsStateWithLifecycle()
-    }
-    val albumsViewType by if (isDownloads) {
-        AppSettings.downloadedAlbumsViewType.collectAsStateWithLifecycle()
-    } else {
-        AppSettings.localAlbumsViewType.collectAsStateWithLifecycle()
-    }
-    val artistsViewType by if (isDownloads) {
-        AppSettings.downloadedArtistsViewType.collectAsStateWithLifecycle()
-    } else {
-        AppSettings.localArtistsViewType.collectAsStateWithLifecycle()
-    }
-    val drillDownViewType by if (isDownloads) {
-        AppSettings.downloadedDrillDownSongsViewType.collectAsStateWithLifecycle()
-    } else {
-        AppSettings.localDrillDownSongsViewType.collectAsStateWithLifecycle()
-    }
+    val sortOrder by AppSettings.localMusicSort.collectAsStateWithLifecycle()
+    val artistSort by AppSettings.localArtistSort.collectAsStateWithLifecycle()
+    val songsViewType by AppSettings.localSongsViewType.collectAsStateWithLifecycle()
+    val albumsViewType by AppSettings.localAlbumsViewType.collectAsStateWithLifecycle()
+    val artistsViewType by AppSettings.localArtistsViewType.collectAsStateWithLifecycle()
+    val drillDownViewType by AppSettings.localDrillDownSongsViewType.collectAsStateWithLifecycle()
     val sortedSongs = remember(songs, sortOrder) { songs.sortedForLibrary(sortOrder) }
     var selectedDownloadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     // Kept separately from the tracks selected for deletion: different albums
@@ -301,6 +273,7 @@ fun LocalMusicScreen(
         }
     }
 
+    val isDownloads = false
     val selectingDownloads = isDownloads && selectedDownloadIds.isNotEmpty()
 
     fun toggleDownloadSelection(song: Song) {
@@ -442,7 +415,6 @@ fun LocalMusicScreen(
                     val chosen = songs.filter { it.videoId in selectedDownloadIds }
                     selectedDownloadIds = emptySet()
                     selectedAlbumKeys = emptySet()
-                    onDeleteDownloads?.invoke(chosen)
                 },
                 onCancel = {
                     selectedDownloadIds = emptySet()
@@ -716,8 +688,8 @@ fun LocalMusicScreen(
                 }
 
                 key == "tab:$LOCAL_TAB_ALBUMS" -> {
-                    val albums = remember(sortedSongs, collections) {
-                        albumEntries(sortedSongs, collections)
+                    val albums = remember(sortedSongs) {
+                        albumEntries(sortedSongs)
                     }
                     AlbumsTab(
                         albums = albums,
@@ -1332,21 +1304,8 @@ private class AlbumEntry(
  */
 private fun albumEntries(
     songs: List<Song>,
-    collections: List<DownloadedCollection>,
 ): List<AlbumEntry> {
-    val asked = collections.map { collection ->
-        AlbumEntry(
-            title = collection.title,
-            artist = collection.subtitle.ifBlank {
-                collection.songs.firstOrNull()?.artist.orEmpty()
-            },
-            thumbnailUrl = collection.thumbnailUrl,
-            playlist = collection.playlist,
-            songs = collection.songs,
-            asked = true,
-            key = "asked:${collection.id}",
-        )
-    }
+    val asked = emptyList<AlbumEntry>()
     val claimed = asked.mapTo(HashSet()) { it.title.lowercase(Locale.ROOT) }
     val derived = songs
         .groupBy { it.albumName }

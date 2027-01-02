@@ -41,8 +41,6 @@ import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.UserPlaylist
 import com.music.bitchord.data.model.artworkAt
-import com.music.bitchord.download.DownloadState
-import com.music.bitchord.download.Downloads
 import com.music.bitchord.ui.icons.BitChordIcons
 import java.util.Locale
 
@@ -74,35 +72,11 @@ data class BrowseTarget(
      */
     val songs: List<Song> = emptyList(),
     /**
-     * Set when this is one of the account's own playlists, which is the only
-     * case where renaming and deleting are things that can be done to it.
-     *
-     * Filled in where the sheet is raised rather than by whatever built the
-     * target: only the playlist's own page states who made it, so for a card
-     * this has to be sent for and arrives after the sheet is already up. Left
-     * null by every caller, and null is also the honest answer while the
-     * question is still out.
-     */
-    val playlist: UserPlaylist? = null,
-    /**
      * False when the menu was opened from the page it would otherwise navigate
      * to — the release page's own overflow. Play, Shuffle and Open are already
      * on that page, so there they are left off the sheet.
      */
     val fromCard: Boolean = true,
-    /**
-     * The id this release is recorded under in [com.music.bitchord.download.Downloads.collections],
-     * when it was downloaded whole — set so [onDelete] in the caller can offer
-     * "Delete download" alongside (or instead of) deleting the account's own
-     * copy.
-     *
-     * Left for the caller to resolve rather than derived here: a card off the
-     * Local Music screen has no browse id to derive it from at all (see
-     * `albumEntries` in `LocalMusicScreen`), while a real page's id needs
-     * `Downloads.recordIdOf` run on it first for a downloaded playlist. Both are
-     * questions about the download record, not about what this sheet is.
-     */
-    val downloadId: String? = null,
 )
 
 /**
@@ -132,43 +106,7 @@ fun BrowseActionsSheet(
     modifier: Modifier = Modifier,
     onPlay: (() -> Unit)? = null,
     onShuffle: (() -> Unit)? = null,
-    /** Null where the sheet was opened from the page it would navigate to. */
-    onOpen: (() -> Unit)? = null,
-    onDownloadAll: (() -> Unit)? = null,
-    /**
-     * Set whenever [target] is a playlist, regardless of who owns it — pinning
-     * doesn't touch the account, only what sits at the top of this device's
-     * Library tab. Null everywhere else (albums, artists), where "pin" has
-     * nothing to mean.
-     */
-    isPinned: Boolean = false,
-    onTogglePin: (() -> Unit)? = null,
-    onRename: ((String) -> Unit)? = null,
-    onDelete: (() -> Unit)? = null,
-    /**
-     * Removes the files this release was downloaded as, when it was downloaded
-     * whole — see [BrowseTarget.downloadId]. Independent of [onDelete]: that one
-     * deletes the playlist from the account, this one only ever touches what's
-     * on the device, so both can be offered together for an owned playlist that
-     * also happens to be downloaded.
-     */
-    onDeleteDownload: (() -> Unit)? = null,
 ) {
-    var renaming by remember { mutableStateOf(false) }
-    var confirmingDelete by remember { mutableStateOf(false) }
-    var confirmingDeleteDownload by remember { mutableStateOf(false) }
-
-    val playlist = target.playlist
-    if (renaming && playlist != null && onRename != null) {
-        RenamePlaylistForm(
-            playlist = playlist,
-            onBack = { renaming = false },
-            onRename = onRename,
-            modifier = modifier,
-        )
-        return
-    }
-
     Column(modifier.fillMaxWidth()) {
         BrowseSheetHeader(target)
         HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
@@ -185,90 +123,6 @@ fun BrowseActionsSheet(
             stringResource(R.string.add_to_queue),
             onClick = onAddToQueue,
         )
-        onDownloadAll?.let { download ->
-            // Saying which of the three it is, rather than offering the same row
-            // whatever the state — this is where a release is asked for now that
-            // its page's header spends that spot on the search, and a menu that
-            // can't say "already on the device" leaves the question open. The
-            // tap is left live in every state: [Downloads.enqueue] leaves a
-            // track that is saved, queued or running alone.
-            val active by Downloads.active.collectAsStateWithLifecycle()
-            val requested by Downloads.requested.collectAsStateWithLifecycle()
-            val saved by Downloads.saved.collectAsStateWithLifecycle()
-            // Only the tracks *this release* asked for — two releases can share
-            // a track, and reading the whole queue would show this release
-            // waiting on a download some other one started. Failed entries stay
-            // in [Downloads.active] until dismissed, and a failure is not a wait.
-            val waiting = target.browseId?.let { requested[it] }.orEmpty().any { id ->
-                when (active[id]) {
-                    is DownloadState.Queued, is DownloadState.Running -> true
-                    else -> false
-                }
-            }
-            // The same reading [DownloadedBadge] does per row: a release counts
-            // as downloaded once every one of its tracks is in the saved set,
-            // not from any record of the release itself. Empty for a card whose
-            // page was never opened, which is not an answer either way.
-            val ids = remember(target.songs) { target.songs.mapTo(HashSet()) { it.videoId } }
-            val downloaded = !waiting && ids.isNotEmpty() && ids.all { it in saved }
-            ActionRow(
-                icon = when {
-                    waiting -> BitChordIcons.Clock
-                    downloaded -> BitChordIcons.Check
-                    else -> BitChordIcons.Download
-                },
-                label = stringResource(R.string.download_all),
-                value = when {
-                    waiting -> stringResource(R.string.downloading)
-                    downloaded -> stringResource(R.string.downloaded)
-                    else -> null
-                },
-                onClick = download,
-            )
-        }
-        onOpen?.let {
-            ActionRow(
-                BitChordIcons.ChevronRight,
-                target.type.localizedOpenLabel(),
-                onClick = it,
-            )
-        }
-        onTogglePin?.let {
-            ActionRow(
-                BitChordIcons.Pin,
-                stringResource(if (isPinned) R.string.unpin else R.string.pin),
-                onClick = it,
-            )
-        }
-        if (onRename != null) {
-            ActionRow(Icons.Rounded.Edit, stringResource(R.string.rename)) { renaming = true }
-        }
-        if (onDelete != null) {
-            if (confirmingDelete) {
-                ActionRow(
-                    icon = Icons.Rounded.DeleteForever,
-                    label = stringResource(R.string.delete_playlist_confirmation, target.title),
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = onDelete,
-                )
-            } else {
-                ActionRow(Icons.Rounded.Delete, stringResource(R.string.delete_playlist)) { confirmingDelete = true }
-            }
-        }
-        if (onDeleteDownload != null) {
-            if (confirmingDeleteDownload) {
-                ActionRow(
-                    icon = Icons.Rounded.DeleteForever,
-                    label = stringResource(R.string.delete_download_confirmation, target.title),
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = onDeleteDownload,
-                )
-            } else {
-                ActionRow(Icons.Rounded.Delete, stringResource(R.string.delete_download)) {
-                    confirmingDeleteDownload = true
-                }
-            }
-        }
         Spacer(Modifier.height(24.dp))
     }
 }

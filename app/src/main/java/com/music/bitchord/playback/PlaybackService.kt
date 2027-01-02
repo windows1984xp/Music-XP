@@ -228,41 +228,13 @@ class PlaybackService : MediaLibraryService() {
 
     /** Commands exposed as the secondary buttons on the media notification. */
     private val favoriteCommand = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
-    private val autoplayCommand = SessionCommand(ACTION_TOGGLE_AUTOPLAY, Bundle.EMPTY)
     private val shuffleCommand = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
     private val beginRadioQueueCommand = SessionCommand(ACTION_BEGIN_RADIO_QUEUE, Bundle.EMPTY)
     private val commitRadioQueueCommand = SessionCommand(ACTION_COMMIT_RADIO_QUEUE, Bundle.EMPTY)
     private val reorderQueueCommand = SessionCommand(ACTION_REORDER_QUEUE, Bundle.EMPTY)
 
-    private var autoplayLoadJob: Job? = null
-    private var autoplaySeed: String? = null
-
     /** Index in the live queue represented by entry zero of the persisted window. */
     private var persistedQueueStart = 0
-
-    /**
-     * What AutoPlay had queued when repeat-all was switched on, held so
-     * switching it off again puts back the same tracks rather than a fresh
-     * mix.
-     *
-     * Repeat-all loops the queue as it stands, so AutoPlay's endless supply of
-     * new tracks comes out of it first — see [onRepeatModeChanged]. Fetching a
-     * replacement mix afterwards is the obvious thing to do and the wrong one:
-     * the track that was queued next has usually been analysed for the
-     * transition into it by then (see
-     * [com.music.bitchord.playback.smart.TrackAnalyzer]), and a different track
-     * in its place means that several-second decode is spent again, on a song
-     * that is now much closer than it was. Turning repeat on and back off
-     * should leave the queue where it found it.
-     */
-    private var repeatAllStash: List<MediaItem> = emptyList()
-
-    /**
-     * The track that was playing when [repeatAllStash] was taken. The stash
-     * describes what came after *that* track, so it is only put back if the
-     * queue has not moved on in the meantime.
-     */
-    private var repeatAllStashSeed: String? = null
 
     /**
      * The last repeat mode seen, so [onRepeatModeChanged] can tell which
@@ -270,14 +242,6 @@ class PlaybackService : MediaLibraryService() {
      * arrived, and leaving repeat-all is the half that has to restore.
      */
     private var lastRepeatMode = Player.REPEAT_MODE_OFF
-
-    /**
-     * Every song AutoPlay has offered or played this service instance, kept
-     * only so "don't repeat suggestions" has something to check against once
-     * a song scrolls out of the live queue or the queue itself is replaced.
-     * Never persisted — a fresh process means a fresh session.
-     */
-    private val sessionSongHistory = mutableListOf<Song>()
 
     private var serviceLyricsJob: Job? = null
     private var serviceLyrics: List<LyricLine>? = null
@@ -402,10 +366,6 @@ class PlaybackService : MediaLibraryService() {
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
                 reason = reason,
             )
-            autoplayLoadJob?.cancel()
-            autoplayLoadJob = null
-            autoplaySeed = null
-            loadAutoplayForCurrentTrack()
             loadLyricsForCurrentTrack()
             if (exoPlayer.isPlaying) startLyricsTicker()
             mediaSession?.setCustomLayout(notificationButtons())
@@ -461,13 +421,8 @@ class PlaybackService : MediaLibraryService() {
             // the loop ends, or a listener who cycles repeat on and straight
             // back off is left with a queue that simply stops after the playing
             // track.
-            when {
-                repeatMode == Player.REPEAT_MODE_ALL -> stashAutoplayTracks()
-                previous == Player.REPEAT_MODE_ALL -> restoreAutoplayTracks()
-            }
             // Turning repeat-all back off can leave the current item at the end
             // of the queue, which is the same trigger as a normal transition.
-            loadAutoplayForCurrentTrack()
         }
 
         /**
@@ -614,7 +569,6 @@ class PlaybackService : MediaLibraryService() {
         // playback starts and when the queue moves on while already playing.
         lastRepeatMode = exoPlayer.repeatMode
         exoPlayer.addListener(playbackListener)
-        loadAutoplayForCurrentTrack()
 
         // Only the analytics listener reports the format the audio renderer was
         // configured with. Treated as a trigger rather than a source: the
@@ -671,138 +625,6 @@ class PlaybackService : MediaLibraryService() {
     private fun toggleShuffleFromNotification() {
         player?.let(QueueShuffle::toggle)
         mediaSession?.setCustomLayout(notificationButtons())
-    }
-
-    private fun toggleAutoplayFromNotification() {
-        val enabled = !AppSettings.autoplay.value
-        AppSettings.setAutoplay(enabled)
-        if (enabled) {
-            autoplayLoadJob?.cancel()
-            autoplayLoadJob = null
-            autoplaySeed = null
-            loadAutoplayForCurrentTrack()
-        } else {
-            autoplayLoadJob?.cancel()
-            autoplayLoadJob = null
-            autoplaySeed = null
-            dropAutoplayTracksFromQueue()
-            // Switching AutoPlay off is the listener saying they don't want
-            // those tracks; leaving a stash behind would put them back the next
-            // time repeat-all ended.
-            repeatAllStash = emptyList()
-            repeatAllStashSeed = null
-        }
-        mediaSession?.setCustomLayout(notificationButtons())
-    }
-
-    /**
-     * Tops the queue back up to [MAX_QUEUED_AUTOPLAY] AutoPlay-suggested tracks
-     * ahead of whatever is currently playing. Run on every track change rather
-     * than only once the queue runs dry, so a freshly played suggestion is
-     * replaced by a new one appended after the ones still waiting instead of
-     * everything arriving in one burst at the end of the queue.
-     */
-    private fun loadAutoplayForCurrentTrack() {
-        val exoPlayer = player ?: return
-        if (!AppSettings.autoplay.value || exoPlayer.repeatMode == Player.REPEAT_MODE_ALL) {
-            return
-        }
-        val current = exoPlayer.currentMediaItem?.toSong() ?: return
-        if (AppSettings.dontRepeatSuggestions.value) sessionSongHistory += current
-        val queuedAutoplay = (exoPlayer.currentMediaItemIndex + 1 until exoPlayer.mediaItemCount)
-            .count { exoPlayer.getMediaItemAt(it).fromAutoplay }
-        val needed = MAX_QUEUED_AUTOPLAY - queuedAutoplay
-        if (needed <= 0) return
-        if (autoplaySeed == current.videoId) return
-        autoplaySeed = current.videoId
-        autoplayLoadJob = scope.launch {
-            val queueSongs = (0 until exoPlayer.mediaItemCount)
-                .map { exoPlayer.getMediaItemAt(it).toSong() }
-            val existing = if (AppSettings.dontRepeatSuggestions.value) {
-                queueSongs + sessionSongHistory
-            } else {
-                queueSongs
-            }
-            loadAutoplayTracks(existing, current, needed)
-                .onSuccess { resolved ->
-                    val activePlayer = player ?: return@onSuccess
-                    if (!AppSettings.autoplay.value ||
-                        activePlayer.currentMediaItem?.mediaId != current.videoId
-                    ) {
-                        return@onSuccess
-                    }
-                    activePlayer.addMediaItems(resolved.map { it.toMediaItem() })
-                    if (AppSettings.dontRepeatSuggestions.value) sessionSongHistory += resolved
-                }
-                .onFailure {
-                    TrackLog.w("BitChord", "notification autoplay failed: ${it.message}", about = current.videoId)
-                }
-        }
-    }
-
-    /**
-     * Takes back what AutoPlay queued and hasn't played yet — what switching
-     * AutoPlay off means for a queue it has already been extending. Removed
-     * from the bottom up so the indexes ahead of each removal still hold, and
-     * handed back in queue order for the one caller that intends to put them
-     * in again.
-     */
-    private fun dropAutoplayTracksFromQueue(): List<MediaItem> {
-        val exoPlayer = player ?: return emptyList()
-        val dropped = mutableListOf<MediaItem>()
-        for (index in exoPlayer.mediaItemCount - 1 downTo exoPlayer.currentMediaItemIndex + 1) {
-            val item = exoPlayer.getMediaItemAt(index)
-            if (!item.fromAutoplay) continue
-            dropped += item
-            exoPlayer.removeMediaItem(index)
-        }
-        return dropped.reversed()
-    }
-
-    /** Clears the queue's AutoPlay tail for the duration of repeat-all, keeping it to put back. */
-    private fun stashAutoplayTracks() {
-        val exoPlayer = player ?: return
-        // Only ever taken once per stretch of repeat-all: cycling
-        // OFF -> ALL -> ONE -> OFF sets the mode three times, and the second
-        // and third of those must not overwrite a full stash with the empty
-        // queue tail the first one left behind.
-        if (repeatAllStash.isNotEmpty()) return
-        val dropped = dropAutoplayTracksFromQueue()
-        if (dropped.isEmpty()) return
-        repeatAllStash = dropped
-        repeatAllStashSeed = exoPlayer.currentMediaItem?.mediaId
-    }
-
-    /**
-     * Puts the stashed AutoPlay tracks back when repeat-all ends.
-     *
-     * Refused, rather than forced, in the cases where the stash no longer
-     * describes the queue: AutoPlay switched off while the loop ran, or the
-     * loop played on past the track the stash was taken behind. Both leave
-     * [loadAutoplayForCurrentTrack] to fill the queue the ordinary way.
-     */
-    private fun restoreAutoplayTracks() {
-        val exoPlayer = player ?: return
-        val stashed = repeatAllStash
-        val seed = repeatAllStashSeed
-        repeatAllStash = emptyList()
-        repeatAllStashSeed = null
-        // The seed is stale now either way, so the queue can be topped up again
-        // for this track — without this the guard in [loadAutoplayForCurrentTrack]
-        // reads a track it has already loaded for and returns, which is how a
-        // queue whose stash was refused ended up with nothing after it at all.
-        autoplayLoadJob?.cancel()
-        autoplayLoadJob = null
-        autoplaySeed = null
-        if (stashed.isEmpty() || !AppSettings.autoplay.value) return
-        if (exoPlayer.currentMediaItem?.mediaId != seed) return
-        // A track the listener queued by hand during the loop is not queued
-        // twice for having been in the mix before it.
-        val present = (0 until exoPlayer.mediaItemCount)
-            .mapTo(mutableSetOf()) { exoPlayer.getMediaItemAt(it).mediaId }
-        val restored = stashed.filter { it.mediaId !in present }
-        if (restored.isEmpty()) return
-        exoPlayer.addMediaItems(restored)
     }
 
     private fun toggleFavoriteFromNotification(videoId: String) {
@@ -1356,12 +1178,6 @@ class PlaybackService : MediaLibraryService() {
 
     /** Drop every service-side reference that could resurrect the former queue. */
     private fun beginRadioQueue() {
-        autoplayLoadJob?.cancel()
-        autoplayLoadJob = null
-        autoplaySeed = null
-        repeatAllStash = emptyList()
-        repeatAllStashSeed = null
-        sessionSongHistory.clear()
         persistedQueueStart = 0
         LastPlayed.clearImmediately()
     }
@@ -1990,7 +1806,6 @@ class PlaybackService : MediaLibraryService() {
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                 .buildUpon()
                 .add(favoriteCommand)
-                .add(autoplayCommand)
                 .add(shuffleCommand)
                 .add(beginRadioQueueCommand)
                 .add(commitRadioQueueCommand)
@@ -2009,7 +1824,6 @@ class PlaybackService : MediaLibraryService() {
             args: Bundle,
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
-                ACTION_TOGGLE_AUTOPLAY -> toggleAutoplayFromNotification()
                 ACTION_TOGGLE_SHUFFLE -> toggleShuffleFromNotification()
                 ACTION_BEGIN_RADIO_QUEUE -> beginRadioQueue()
                 ACTION_COMMIT_RADIO_QUEUE -> player?.let(::saveQueueSnapshotImmediately)
@@ -2228,7 +2042,7 @@ class PlaybackService : MediaLibraryService() {
             resolveMediaItems(mediaItems)
         }
 
-        private fun searchLocal(query: String): List<Song> {
+        private suspend fun searchLocal(query: String): List<Song> {
             val q = query.trim().lowercase()
             if (q.isEmpty()) return emptyList()
             return LocalMediaRepository.getLocalMusic(this@PlaybackService).filter {

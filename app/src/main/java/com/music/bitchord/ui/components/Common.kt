@@ -30,7 +30,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.settings.AppSettings
-import com.music.bitchord.download.Downloads
 import com.music.bitchord.ui.haptics.Haptic
 import com.music.bitchord.ui.haptics.rememberHaptics
 import kotlin.math.abs
@@ -562,32 +561,6 @@ private fun SongRowContent(
             }
         }
     }
-}
-
-/**
- * The mark on a row whose track is already on disk.
- *
- * Sized under the row's "more" glyph on purpose: this is a statement about the
- * track, not something to press, and a status mark that matches an affordance
- * in weight invites a tap that does nothing.
- *
- * Reads [Downloads.saved] rather than touching the filesystem — a list cannot
- * afford a file check per row, and the map is kept honest by the disk check
- * every real read of a download goes through. The cost of that trade is a row
- * that can claim a file a file manager has since deleted, until something asks
- * for it and the record is pruned.
- */
-@Composable
-fun DownloadedBadge(videoId: String, tint: Color, modifier: Modifier = Modifier) {
-    val saved by Downloads.saved.collectAsStateWithLifecycle()
-    if (videoId !in saved) return
-    Spacer(Modifier.width(8.dp))
-    Icon(
-        Icons.Rounded.DownloadDone,
-        contentDescription = stringResource(R.string.downloaded),
-        tint = tint,
-        modifier = modifier.size(16.dp),
-    )
 }
 
 /**

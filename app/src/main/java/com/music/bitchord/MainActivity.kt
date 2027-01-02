@@ -154,7 +154,6 @@ import com.music.bitchord.playback.toggleAutoplay
 import com.music.bitchord.ui.components.BrowseActionsSheet
 import com.music.bitchord.ui.components.BrowseTarget
 import com.music.bitchord.ui.components.DownloadManagerSheet
-import com.music.bitchord.ui.components.PlaylistPickerSheet
 import com.music.bitchord.playback.rememberMediaController
 import com.music.bitchord.playback.rememberPlayerState
 import com.music.bitchord.ui.MainViewModel
@@ -454,7 +453,6 @@ private fun BitChordApp(
     val detailSongSorts by AppSettings.detailSongSorts.collectAsStateWithLifecycle()
     val songSort = detail?.browseId?.let { detailSongSorts[it] } ?: SongSort.DEFAULT
     var songSortMenuOpen by remember { mutableStateOf(false) }
-    val likeStatuses by viewModel.likeStatuses.collectAsStateWithLifecycle()
     // Which tracks are being held on YouTube's own upload, so the player's menu
     // offers the way back out of a revert rather than the revert again.
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
@@ -799,6 +797,77 @@ private fun BitChordApp(
         }
     }
 
+    val allFilesLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val granted = LocalMediaRepository.hasStoragePermission(context)
+        hasStoragePermission = granted
+        hasAllFilesPermission = LocalMediaRepository.hasAllFilesPermission(context)
+        if (granted) {
+            viewModel.reloadLocalDetail("local:all")
+            viewModel.loadLocalMusic()
+        }
+    }
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasStoragePermission = granted
+        if (granted) {
+            viewModel.reloadLocalDetail("local:all")
+            viewModel.loadLocalMusic()
+        } else {
+            Toast.makeText(context, context.getString(R.string.storage_required_read), Toast.LENGTH_SHORT).show()
+        }
+    }
+    val requestAudioPermission: () -> Unit = {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        mediaPermissionLauncher.launch(perm)
+    }
+    val requestAllFilesAccess: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val intent = LocalMediaRepository.createAllFilesAccessIntent(context)
+                allFilesLauncher.launch(intent)
+            }.onFailure {
+                LocalMediaRepository.requestAllFilesAccess(context)
+            }
+        } else {
+            requestAudioPermission()
+        }
+    }
+    val requestDefaultPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            requestAllFilesAccess()
+        } else {
+            requestAudioPermission()
+        }
+    }
+    // Shared by the Library tab itself and by a shelf's "Show all" page, so a
+    // card opens the same way from either.
+    val onLibraryItemClick: (ShelfItem) -> Unit = { item ->
+        item.browseId?.let { id ->
+            if (id == "local:all" && !LocalMediaRepository.hasStoragePermission(context)) {
+                requestDefaultPermission()
+            }
+            // Left set rather than cleared: a card opened from a shelf's
+            // "Show all" page stacks a detail page over it exactly as one
+            // opened from the Library tab stacks over that, so back from the
+            // release lands on the grid rather than skipping past it. Every
+            // place that reads `libraryShowAll` alongside `detail` favours
+            // `detail` while both are set — see the AnimatedContent below.
+            viewModel.openDetail(
+                browseId = id,
+                title = item.title,
+                subtitle = item.subtitle,
+                thumbnailUrl = item.thumbnailUrl,
+            )
+        }
+    }
+
     // Content padding leaves room for the frosted bar above and the tab bar
     // (plus mini player) below, so nothing is ever trapped under the glass.
     //
@@ -931,9 +1000,6 @@ private fun BitChordApp(
             repeatMode = player.repeatMode,
             shuffleEnabled = shuffleEnabled,
             autoplayEnabled = autoplay,
-            signedIn = signedIn,
-            likeStatus = likeStatuses[song.videoId] ?: LikeStatus.INDIFFERENT,
-            onToggleLike = { viewModel.toggleLike(song.videoId) },
             onToggleShuffle = { controller?.let { it2 -> QueueShuffle.toggle(it2); AppSettings.setShuffleEnabled(QueueShuffle.enabled.value) } },
             onCycleRepeat = {
                 controller?.let {
