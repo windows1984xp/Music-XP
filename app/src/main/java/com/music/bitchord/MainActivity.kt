@@ -153,7 +153,6 @@ import com.music.bitchord.playback.toSong
 import com.music.bitchord.playback.toggleAutoplay
 import com.music.bitchord.ui.components.BrowseActionsSheet
 import com.music.bitchord.ui.components.BrowseTarget
-import com.music.bitchord.ui.components.DownloadManagerSheet
 import com.music.bitchord.playback.rememberMediaController
 import com.music.bitchord.playback.rememberPlayerState
 import com.music.bitchord.ui.MainViewModel
@@ -1314,7 +1313,6 @@ private fun BitChordApp(
                                             .orEmpty(),
                                         thumbnailUrl = grouped.firstOrNull()?.thumbnailUrl,
                                         songs = grouped,
-                                        downloadId = null,
                                     )
                                 },
                                 contentPadding = listPadding,
@@ -1357,7 +1355,6 @@ private fun BitChordApp(
                                             .orEmpty(),
                                         thumbnailUrl = grouped.firstOrNull()?.thumbnailUrl,
                                         songs = grouped,
-                                        downloadId = null,
                                     )
                                 },
                                 contentPadding = listPadding,
@@ -1402,7 +1399,6 @@ private fun BitChordApp(
                                             .orEmpty(),
                                         thumbnailUrl = grouped.firstOrNull()?.thumbnailUrl,
                                         songs = grouped,
-                                        downloadId = null,
                                     )
                                 },
                                 contentPadding = listPadding,

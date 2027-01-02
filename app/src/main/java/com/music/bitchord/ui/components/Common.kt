@@ -513,9 +513,6 @@ private fun SongRowContent(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (downloadedTint != null) {
-            DownloadedBadge(song.videoId, downloadedTint)
-        }
         if (selected) {
             Spacer(Modifier.width(8.dp))
             Icon(
